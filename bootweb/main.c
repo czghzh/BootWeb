@@ -3,6 +3,7 @@
 
 static uint32_t g_bootm_magic_once = 0x4f4e4345U; /* in .data, reloaded once per bootm */
 
+
 int bootweb_main(int argc, char *const argv[])
 {
 	uint8_t nand_id[4];
@@ -15,7 +16,7 @@ int bootweb_main(int argc, char *const argv[])
 	(void)argc;
 	(void)argv;
 
-	/* U-Boot 2016.01 bootm calls standalone ep twice (FAKE_GO then GO) */
+	/* U-Boot bootm may call standalone ep twice (FAKE_GO then GO) */
 	if (g_bootm_magic_once != 0x4f4e4345U)
 		return 0;
 	g_bootm_magic_once = 0U;
@@ -48,11 +49,15 @@ int bootweb_main(int argc, char *const argv[])
 		zxbw_save_state(&st);
 		enter_web = 1;
 	} else {
-		/* 3000ms WiFi / LED / Reset button window (active-low GPIO 40/42/44) */
+		/* 3000ms recovery button window */
 		uint64_t t0 = get_time_ms();
 		uint32_t low_ms = 0;
 		int pressed_btn = 0;
+#ifdef SOC_ZX279133
+		bprintf("[BootWeb] Hold Reset button within 3s for Web recovery...\n");
+#else
 		bprintf("[BootWeb] Hold WiFi / LED / Reset button within 3s for Web recovery...\n");
+#endif
 		while ((get_time_ms() - t0) < 3000ULL) {
 			uint64_t elapsed = get_time_ms() - t0;
 			int btn = recovery_button_pressed();
@@ -61,7 +66,7 @@ int bootweb_main(int argc, char *const argv[])
 				low_ms += 10U;
 				pressed_btn = btn;
 				if (low_ms >= 50U) {
-					bprintf("[BootWeb] Button GPIO %d pressed -> entering Web recovery\n",
+					bprintf("[BootWeb] Button (%d) pressed -> entering Web recovery\n",
 						pressed_btn);
 					enter_web = 1;
 					break;

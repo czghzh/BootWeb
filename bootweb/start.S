@@ -134,3 +134,54 @@ read_cntpct:
 	isb
 	mrs	x0, cntpct_el0
 	ret
+
+#ifdef SOC_ZX279133
+	.global read_saved_uboot_x18
+read_saved_uboot_x18:
+	adr	x9, _uboot_ctx
+	ldr	x0, [x9, #96]
+	ret
+
+	.global bw_ub_call
+bw_ub_call:
+	stp	x29, x30, [sp, #-0x30]!
+	mov	x29, sp
+	stp	x19, x20, [sp, #0x10]
+	stp	x21, x22, [sp, #0x20]
+	mov	x19, x7
+	mov	x20, x0
+	mov	x0, x1
+	mov	x1, x2
+	mov	x2, x3
+	mov	x3, x4
+	mov	x4, x5
+	mov	x5, x6
+	ldr	x18, [x19]
+	blr	x20
+	ldp	x19, x20, [sp, #0x10]
+	ldp	x21, x22, [sp, #0x20]
+	ldp	x29, x30, [sp], #0x30
+	ret
+
+	.global bw_rx_hook_entry
+bw_rx_hook_entry:
+	stp	x29, x30, [sp, #-0x20]!
+	mov	x29, sp
+	str	x18, [sp, #0x10]
+	bl	bw_rx_hook_c
+	ldr	x18, [sp, #0x10]
+	ldp	x29, x30, [sp], #0x20
+	ret
+
+	.global bw_psci_system_reset
+bw_psci_system_reset:
+	stp	x29, x30, [sp, #-0x20]!
+	mov	x29, sp
+	str	x18, [sp, #0x10]
+	movz	x0, #0x0009
+	movk	x0, #0x8400, lsl #16
+	.inst	0xd4000003
+	ldr	x18, [sp, #0x10]
+	ldp	x29, x30, [sp], #0x20
+	ret
+#endif

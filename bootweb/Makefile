@@ -8,30 +8,37 @@ endif
 ifeq ($(origin CC),default)
 CC := $(CROSS_COMPILE)gcc
 endif
-OBJCOPY := $(CROSS_COMPILE)objcopy
+OBJCOPY ?= $(CROSS_COMPILE)objcopy
 LINUX_CC ?= $(CC)
 
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
 	-mstrict-align -mgeneral-regs-only -ffixed-x18 -Wall -Wextra -Werror
-LDFLAGS := -nostdlib -static -Wl,--no-warn-rwx-segments -T bootweb.ld
+LDFLAGS ?= -nostdlib -static -Wl,--no-warn-rwx-segments -T bootweb.ld
 
 SRCS_C := hw.c ubi_flash.c eth_httpd.c main.c
 OBJS := start.o $(SRCS_C:.c=.o)
 OBJS_G7615 := start.g7615.o $(SRCS_C:.c=.g7615.o)
+OBJS_G7615AV5 := start.g7615av5.o $(SRCS_C:.c=.g7615av5.o)
 
-all: bootweb.uImage bootweb-g7615.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
+all: bootweb.uImage bootweb-g7615.uImage bootweb-g7615av5.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
 
 %.o: %.c hw.h webui.h
-	$(CC) $(CFLAGS) -c $< -o $@
-
-start.o: start.S
 	$(CC) $(CFLAGS) -c $< -o $@
 
 %.g7615.o: %.c hw.h webui.h eth_zx279132_hw.h
 	$(CC) $(CFLAGS) -DSOC_ZX279132 -c $< -o $@
 
+%.g7615av5.o: %.c hw.h webui.h eth_zx279133_uboot.h
+	$(CC) $(CFLAGS) -DSOC_ZX279133 -c $< -o $@
+
+start.o: start.S
+	$(CC) $(CFLAGS) -c $< -o $@
+
 start.g7615.o: start.S
 	$(CC) $(CFLAGS) -c $< -o $@
+
+start.g7615av5.o: start.S
+	$(CC) $(CFLAGS) -DSOC_ZX279133 -c $< -o $@
 
 bootweb.elf: $(OBJS) bootweb.ld
 	$(CC) $(CFLAGS) $(OBJS) $(LDFLAGS) -o $@
@@ -51,6 +58,15 @@ bootweb-g7615.bin: bootweb-g7615.elf
 bootweb-g7615.uImage: bootweb-g7615.bin mkimage_standalone.py
 	python3 mkimage_standalone.py bootweb-g7615.bin $@ 0x8f000000 "G7615 BootWeb"
 
+bootweb-g7615av5.elf: $(OBJS_G7615AV5) bootweb.ld
+	$(CC) $(CFLAGS) $(OBJS_G7615AV5) $(LDFLAGS) -o $@
+
+bootweb-g7615av5.bin: bootweb-g7615av5.elf
+	$(OBJCOPY) -O binary $< $@
+
+bootweb-g7615av5.uImage: bootweb-g7615av5.bin mkimage_standalone.py
+	python3 mkimage_standalone.py bootweb-g7615av5.bin $@ 0x8f000000 "G7615AV5 BootWeb"
+
 ctl/zx_bootweb_ctl: ctl/zx_bootweb_ctl.c
 	$(LINUX_CC) -Os -s -static -Wall -Wextra -Werror $< -o $@
 
@@ -58,6 +74,6 @@ ctl/zx_bootweb_ctl_ponwrt: ctl/zx_bootweb_ctl.c
 	$(LINUX_CC) -DPONWRT_FIRMWARE -Os -s -static -Wall -Wextra -Werror $< -o $@
 
 clean:
-	rm -f *.o *.elf *.bin bootweb.uImage bootweb-g7615.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
+	rm -f *.o *.elf *.bin bootweb.uImage bootweb-g7615.uImage bootweb-g7615av5.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
 
 .PHONY: all clean

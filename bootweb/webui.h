@@ -39,14 +39,20 @@ static const char BOOTWEB_HTML[] =
 ".rst-item input[type=file]{min-width:170px;padding:5px 8px;background:#1e293b}"
 ".rst-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid #334155}"
 "</style></head><body><div class='wrap'>"
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 "<div class='hdr'><h1>ZTE BootWeb 恢复台</h1><span class='badge'>ZX279132 | 192.168.1.1</span></div>"
+#elif defined(SOC_ZX279133)
+"<div class='hdr'><h1>ZTE BootWeb 恢复台</h1><span class='badge'>ZX279133 | 192.168.1.1</span></div>"
 #else
 "<div class='hdr'><h1>ZTE BootWeb 恢复台</h1><span class='badge'>ZX279131 | 192.168.1.1</span></div>"
 #endif
 "<div class='grid' id='info'><div class='kv'><div class='k'>状态</div><div class='v'>正在读取...</div></div></div>"
 "<div class='card'><div class='card-hd'><h2>刷入 OpenWrt</h2><span class='sub'>支持 sysupgrade / factory-ubi 固件上传写入</span></div>"
+#ifdef SOC_ZX279133
+"<div class='note'><b>提示：</b>首次刷机请先点击「重建 UBI」，完成后再上传 ZWRT/OpenWrt 固件刷机（后续升级无需重复重建）。未刷入前，设备断电或重启将自动引导进入原厂系统（通电时按住 Reset 键 3 秒可随时回到本恢复台）。</div>"
+#else
 "<div class='note'><b>提示：</b>首次刷机请先点击「重建 UBI」，完成后再上传固件刷机（后续升级无需重复重建）。未刷入 OpenWrt 前，设备断电或重启将自动引导进入原厂系统（通电时按住 WiFi / LED 键可随时回到本恢复台）。</div>"
+#endif
 "<div class='row'>"
 "<button id='btnRebuild' class='btn-warn' onclick='doRebuild()'>重建 UBI</button>"
 "<input type='file' id='fw' accept='.bin,.img,.itb'>"

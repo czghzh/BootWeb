@@ -288,8 +288,62 @@ int bsnprintf(char *buf, size_t sz, const char *fmt, ...)
 #define GPIO_OUT_SET(b)		(GPIO_BASE + ((b) * 0x40U) + 0x18U)
 #define GPIO_OUT_CLR(b)		(GPIO_BASE + ((b) * 0x40U) + 0x1cU)
 
+#ifdef SOC_ZX279133
+static uint16_t g_led_sr_mask = 0xffffU;
+
+static void led_sr_flush(void)
+{
+	uint32_t i;
+
+	gpio_set_output(GPIO_LED_SR_LATCH, 0);
+	for (i = 0; i < 16U; i++) {
+		gpio_set_output(GPIO_LED_SR_CLK, 0);
+		gpio_set_output(GPIO_LED_SR_DATA, (g_led_sr_mask >> i) & 1U);
+		udelay(1);
+		gpio_set_output(GPIO_LED_SR_CLK, 1);
+		udelay(1);
+	}
+	gpio_set_output(GPIO_LED_SR_CLK, 0);
+	gpio_set_output(GPIO_LED_SR_LATCH, 1);
+	udelay(1);
+	gpio_set_output(GPIO_LED_SR_LATCH, 0);
+}
+
+static void wdt0_program(uint32_t ticks)
+{
+	uint32_t f, t;
+
+	if (ticks < 16U)
+		ticks = 16U;
+	if (ticks > 0xffffU)
+		ticks = 0xffffU;
+	/* Enable WDT0 reset output in TOPCRM */
+	mmio_w32(TOPCRM_BASE + 0x208U, mmio_r32(TOPCRM_BASE + 0x208U) | 0x10U);
+	mmio_w32(WDT0_BASE + 0x1cU, 0x12340000U);
+	mmio_w32(WDT0_BASE + 0x04U, 0x12341f00U);
+	mmio_w32(WDT0_BASE + 0x08U, 0x12340000U | ticks);
+	f = (mmio_r32(WDT0_BASE + 0x18U) ^ 0x3cU) & 0x3cU;
+	mmio_w32(WDT0_BASE + 0x18U, 0x12340000U | f);
+	for (t = 0; t < 100000U; t++) {
+		if (!(mmio_r32(WDT0_BASE + 0x10U) & 0x2U))
+			break;
+		udelay(1);
+	}
+	mmio_w32(WDT0_BASE + 0x1cU, 0x12340001U);
+}
+
+#endif
+
 void gpio_init(void)
 {
+#ifdef SOC_ZX279133
+	/* Never touch PINMUX1_BASE or GPIO 36 (XG-PON APD boost) on G7615AV5 */
+	uint32_t b = GPIO_BTN_RESET >> 4;
+	uint32_t m = 1U << (GPIO_BTN_RESET & 15U);
+	mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
+	g_led_sr_mask = 0xffffU;
+	led_sr_flush();
+#else
 	static const uint32_t btns[3] = {
 		GPIO_BTN_RESET, GPIO_BTN_WLAN, GPIO_BTN_LED
 	};
@@ -313,6 +367,7 @@ void gpio_init(void)
 		uint32_t m = 1U << (btns[i] & 15U);
 		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
 	}
+#endif
 }
 
 int gpio_get(uint32_t pin)
@@ -324,6 +379,11 @@ int gpio_get(uint32_t pin)
 
 int recovery_button_pressed(void)
 {
+#ifdef SOC_ZX279133
+	/* G7615AV5 gpio0.0 shares OE line and reads 0 at idle on stock U-Boot;
+	 * disable false-positive auto-trigger until exact button pin/mux is verified. */
+	return 0;
+#else
 	if (gpio_get(GPIO_BTN_RESET) == 0)
 		return GPIO_BTN_RESET;
 	if (gpio_get(GPIO_BTN_WLAN) == 0)
@@ -331,6 +391,7 @@ int recovery_button_pressed(void)
 	if (gpio_get(GPIO_BTN_LED) == 0)
 		return GPIO_BTN_LED;
 	return 0;
+#endif
 }
 
 void gpio_set_output(uint32_t pin, int high)
@@ -346,8 +407,18 @@ void gpio_set_output(uint32_t pin, int high)
 
 void led_set(uint32_t pin, int on)
 {
-	/* All F7610U LEDs are active-low */
+#ifdef SOC_ZX279133
+	if (pin < 16U) {
+		if (on)
+			g_led_sr_mask &= (uint16_t)~(1U << pin);
+		else
+			g_led_sr_mask |= (uint16_t)(1U << pin);
+		led_sr_flush();
+	}
+#else
+	/* All F7610U/G7615 LEDs are active-low */
 	gpio_set_output(pin, on ? 0 : 1);
+#endif
 }
 
 void soc_reset(void)
@@ -355,7 +426,12 @@ void soc_reset(void)
 	bprintf("[BootWeb] Rebooting SoC...\n");
 	uart_flush();
 	mdelay(20);
-#ifdef SOC_ZX279132
+#ifdef SOC_ZX279133
+	bw_psci_system_reset();
+	wdt0_program(16U);
+	mdelay(50);
+	mmio_w32(TOPCRM_BASE + 0x204U, 1U);
+#elif defined(SOC_ZX279132)
 	mmio_w32(TOPCRM_BASE + 0x204U, 1U);
 #else
 	mmio_w32(TOPCRM_BASE + 0x04U, 0x103U);
@@ -670,7 +746,11 @@ int nand_init(uint8_t id_out[4])
 	uint8_t cfg = 0;
 	uint8_t need = 0x10U;
 
-#ifdef SOC_ZX279132
+#ifdef SOC_ZX279133
+	/* ZX279133: SPIFC clocks + CS0 select (bit 29 = 0) live in LSP0CRPM+0x2c */
+	mmio_w32(LSP0CRPM_BASE + 0x2cU,
+		 (mmio_r32(LSP0CRPM_BASE + 0x2cU) | 0x13U) & ~0x20000000U);
+#elif defined(SOC_ZX279132)
 	/* Enable SPIFC clocks and ensure CS0 is selected (bit 29 = 0) */
 	mmio_w32(LSP0CRPM_BASE + 0x2cU, mmio_r32(LSP0CRPM_BASE + 0x2cU) | 0x13U);
 	mmio_w32(LSP0CRPM_BASE + 0x3cU, mmio_r32(LSP0CRPM_BASE + 0x3cU) & ~0x20000000U);
@@ -807,7 +887,43 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 	return 0;
 }
 
-#ifdef SOC_ZX279132
+#ifdef SOC_ZX279133
+static const struct mtd_info_entry g_mtd_table_g7615av5[11] = {
+	{ "u-boot",         0x0000000U, 0x0300000U },
+	{ "others",         0x0300000U, 0x0200000U },
+	{ "parameter_tags", 0x0500000U, 0x0200000U },
+	{ "wlan",           0x0700000U, 0x0200000U },
+	{ "usercfg",        0x0900000U, 0x0800000U },
+	{ "middle",         0x1100000U, 0x0600000U },
+	{ "kernel1",        0x1700000U, 0x3000000U },
+	{ "kernel2",        0x4700000U, 0x3000000U },
+	{ "osgi1",          0x7700000U, 0x2c00000U },
+	{ "osgi2",          0xa300000U, 0x2c00000U },
+	{ "plugin_data",    0xcf00000U, 0x3100000U },
+};
+
+int hw_is_f7610m0(void)
+{
+	return 0;
+}
+
+int hw_is_hx5_fm1pro(void)
+{
+	return 0;
+}
+
+const char *hw_get_model_name(void)
+{
+	return "ZXHN G7615AV5 (256MB)";
+}
+
+const struct mtd_info_entry *get_mtd_table(uint32_t *count)
+{
+	if (count)
+		*count = 11U;
+	return g_mtd_table_g7615av5;
+}
+#elif defined(SOC_ZX279132)
 static const struct mtd_info_entry g_mtd_table_g7615[11] = {
 	{ "u-boot",         0x0000000U, 0x0300000U },
 	{ "others",         0x0300000U, 0x0200000U },

@@ -18,8 +18,10 @@
 #define FDT_END			9U
 
 #define UBI_PART_FRONT_BLKS	MTD8_K2_NR_BLKS
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 #define UBI_PART_MIN_GOOD	1440U
+#elif defined(SOC_ZX279133)
+#define UBI_PART_MIN_GOOD	1400U
 #else
 #define UBI_PART_MIN_GOOD	1500U
 #endif
@@ -215,7 +217,7 @@ void zxbw_get_identity(uint8_t mac[6], char sn[32])
 			bw_memcpy(mac, ptag_mac, 6);
 		} else if (read_uboot_ethaddr(mac) != 0) {
 			mac[0] = 0x02; mac[1] = 0x76;
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132) || defined(SOC_ZX279133)
 			mac[2] = 0x15;
 #else
 			mac[2] = 0x10;
@@ -235,8 +237,10 @@ void zxbw_get_identity(uint8_t mac[6], char sn[32])
 		if (ptag_sn[0]) {
 			bw_strlcpy(sn, ptag_sn, 32);
 		} else {
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 			bw_strlcpy(sn, hw_is_hx5_fm1pro() ? "ZTE-HX5-FM1Pro" : "ZTE-G7615", 32);
+#elif defined(SOC_ZX279133)
+			bw_strlcpy(sn, "ZTE-G7615AV5", 32);
 #else
 			bw_strlcpy(sn, hw_is_f7610m0() ? "ZTE-F7610M0" : "ZTE-F7610U", 32);
 #endif
@@ -651,10 +655,15 @@ static int fdt_next_token(const uint8_t *dtb, uint32_t struct_end, uint32_t stri
 
 static int is_legacy_merged_part(const char *name)
 {
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 	return (bw_strcmp(name, "partition@6700000") == 0 ||
 		bw_strcmp(name, "partition@9900000") == 0 ||
 		bw_strcmp(name, "partition@cb00000") == 0);
+#elif defined(SOC_ZX279133)
+	return (bw_strcmp(name, "partition@1700000") == 0 ||
+		bw_strcmp(name, "partition@7700000") == 0 ||
+		bw_strcmp(name, "partition@a300000") == 0 ||
+		bw_strcmp(name, "partition@cf00000") == 0);
 #else
 	return (bw_strcmp(name, "partition@6680000") == 0 ||
 		bw_strcmp(name, "partition@7680000") == 0 ||
@@ -701,8 +710,11 @@ static int patch_inner_dtb_large_ubi(uint8_t *dtb, uint32_t dtb_len)
 		if (tok == FDT_BEGIN_NODE) {
 			depth++;
 			if (!in_del) {
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 				if (bw_strcmp(sname, "partition@3f00000") == 0) {
+#elif defined(SOC_ZX279133)
+				if (bw_strcmp(sname, "partition@2700000") == 0 ||
+				    bw_strcmp(sname, "partition@4700000") == 0) {
 #else
 				if (bw_strcmp(sname, "partition@3680000") == 0) {
 #endif
@@ -718,9 +730,16 @@ static int patch_inner_dtb_large_ubi(uint8_t *dtb, uint32_t dtb_len)
 			    bw_strcmp(sname, "reg") == 0 && plen == 8U) {
 				uint32_t p_addr = be32_r(dtb + pval_off);
 				uint32_t p_size = be32_r(dtb + pval_off + 4U);
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 				if (p_addr == 0x03f00000U && p_size != 0x0c100000U) {
 					be32_w(dtb + pval_off + 4U, 0x0c100000U);
+					modified = 1;
+				}
+#elif defined(SOC_ZX279133)
+				if ((p_addr == 0x02700000U || p_addr == 0x04700000U) &&
+				    (p_addr != 0x04700000U || p_size != 0x0b900000U)) {
+					be32_w(dtb + pval_off + 0U, 0x04700000U);
+					be32_w(dtb + pval_off + 4U, 0x0b900000U);
 					modified = 1;
 				}
 #else
@@ -919,8 +938,10 @@ int mtd8_load_fit_to_ram(uintptr_t dst_addr, uint32_t *out_size)
 	}
 
 	if (patch_fit_fdt_large_ubi(dst, total_sz)) {
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 		bprintf("[BootWeb] Patched legacy kernel FIT FDT for unified 193 MiB UBI\n");
+#elif defined(SOC_ZX279133)
+		bprintf("[BootWeb] Patched kernel FIT FDT for unified 185 MiB UBI (0x04700000)\n");
 #else
 		bprintf("[BootWeb] Patched legacy kernel FIT FDT for unified 201.5 MiB UBI\n");
 #endif
@@ -1491,7 +1512,7 @@ int bootweb_self_update(const uint8_t *img, size_t img_len, char *msg_buf, size_
 static uint8_t s_env_buf[NAND_BLOCK_SIZE];
 static uint8_t s_env_new[NAND_BLOCK_SIZE];
 
-#ifdef SOC_ZX279132
+#if defined(SOC_ZX279132)
 static const char BOOTWEB_BOOTCMD_KV[] =
 	"bootcmd=mw.l 0x8c000000 0; nand read 0x8e000000 0x1100000 0x40000; "
 	"bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig";
@@ -1506,6 +1527,15 @@ static const char *get_oem_bootcmd_fallback(void)
 	return "setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock12 ro "
 	       "rootfstype=jffs2 pcie_pme=nomsi vid=55 mem=$(memsize) patch=9ef80000;"
 	       "bootm 0x88000240#conf@132SG;";
+}
+#elif defined(SOC_ZX279133)
+static const char BOOTWEB_BOOTCMD_KV[] =
+	"bootcmd=mw.l 0x8c000000 0; mtd read spi-nand0 0x8e000000 0x1100000 0x40000; "
+	"bootm 0x8e000000; setenv bootargs; bootm 0x8c000000#config-1; run bootcmd_orig";
+
+static const char *get_oem_bootcmd_fallback(void)
+{
+	return "zxboot";
 }
 #else
 static const char BOOTWEB_BOOTCMD_KV[] =

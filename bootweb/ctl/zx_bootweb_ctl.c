@@ -29,11 +29,14 @@
 #define MTD7_SIZE_CU		0x3000000U
 #define MTD7_SIZE_CT		0x2300000U
 #define MTD7_SIZE_G7615		0x2800000U
+#define MTD7_SIZE_G7615AV5	0x3000000U
 #define MTD8_SIZE_CU		0x3000000U
 #define MTD8_SIZE_CT		0x2300000U
 #define MTD8_SIZE_G7615		0x2800000U
+#define MTD8_SIZE_G7615AV5	0x3000000U
 #define MTD8_UNIFIED_SIZE	0x0c980000U
 #define MTD8_UNIFIED_SIZE_G7615	0x0c100000U
+#define MTD8_UNIFIED_SIZE_G7615AV5 0x0b900000U
 
 #define ZXBW_STATE_MAGIC	0x5742585aU
 #define ZXBW_STATE_VERSION	1U
@@ -45,6 +48,7 @@
 #define ZXBW_BOARD_F7610M0	0x20U
 #define ZXBW_BOARD_G7615	0x30U
 #define ZXBW_BOARD_HX5_FM1PRO	0x40U
+#define ZXBW_BOARD_G7615AV5	0x50U
 
 struct board_cfg {
 	uint8_t     board_flag;
@@ -235,30 +239,43 @@ static int detect_device_mtd(int *mtd1_idx, int *mtd6_idx, int *mtd8_idx,
 
 	memset(cfg, 0, sizeof(*cfg));
 	if (s1 == MTD1_SIZE_132) {
-		int is_hx5;
-		if (s6 != MTD6_SIZE_132 || s7 != MTD7_SIZE_G7615 ||
-		    (s8 != MTD8_SIZE_G7615 && s8 != MTD8_UNIFIED_SIZE_G7615)) {
-			fprintf(stderr,
-				"Error: ZX279132 G7615/HX5-FM1Pro partition size mismatch (s6=0x%x s7=0x%x s8=0x%x)\n",
-				s6, s7, s8);
-			return -1;
+		if (s6 == MTD6_SIZE_132 && s7 == MTD7_SIZE_G7615AV5 &&
+		    (s8 == MTD8_SIZE_G7615AV5 || s8 == MTD8_UNIFIED_SIZE_G7615AV5)) {
+			cfg->board_flag = ZXBW_BOARD_G7615AV5;
+			cfg->mtd1_size = MTD1_SIZE_132;
+			cfg->mtd1_env_off = MTD1_ENV_OFF_132;
+			cfg->mtd6_size = MTD6_SIZE_132;
+			cfg->ih_name = "G7615AV5 BootWeb";
+			cfg->bootcmd_val =
+				"mw.l 0x8c000000 0; mtd read spi-nand0 0x8e000000 0x1100000 0x40000; "
+				"bootm 0x8e000000; setenv bootargs; bootm 0x8c000000#config-1; run bootcmd_orig";
+			cfg->oem_bootcmd_fallback = "zxboot";
+		} else {
+			int is_hx5;
+			if (s6 != MTD6_SIZE_132 || s7 != MTD7_SIZE_G7615 ||
+			    (s8 != MTD8_SIZE_G7615 && s8 != MTD8_UNIFIED_SIZE_G7615)) {
+				fprintf(stderr,
+					"Error: ZX279132/ZX279133 partition size mismatch (s6=0x%x s7=0x%x s8=0x%x)\n",
+					s6, s7, s8);
+				return -1;
+			}
+			is_hx5 = detect_is_hx5_fm1pro(m7);
+			cfg->board_flag = is_hx5 ? ZXBW_BOARD_HX5_FM1PRO : ZXBW_BOARD_G7615;
+			cfg->mtd1_size = MTD1_SIZE_132;
+			cfg->mtd1_env_off = MTD1_ENV_OFF_132;
+			cfg->mtd6_size = MTD6_SIZE_132;
+			cfg->ih_name = "G7615 BootWeb";
+			cfg->bootcmd_val =
+				"mw.l 0x8c000000 0; nand read 0x8e000000 0x1100000 0x40000; "
+				"bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig";
+			cfg->oem_bootcmd_fallback = is_hx5 ?
+				"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock12 ro "
+				"rootfstype=jffs2 pcie_pme=nomsi  vid=155 mem=$(memsize) patch=9ef80000;"
+				"bootm 0x88000240#conf@132SG;" :
+				"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock12 ro "
+				"rootfstype=jffs2 pcie_pme=nomsi vid=55 mem=$(memsize) patch=9ef80000;"
+				"bootm 0x88000240#conf@132SG;";
 		}
-		is_hx5 = detect_is_hx5_fm1pro(m7);
-		cfg->board_flag = is_hx5 ? ZXBW_BOARD_HX5_FM1PRO : ZXBW_BOARD_G7615;
-		cfg->mtd1_size = MTD1_SIZE_132;
-		cfg->mtd1_env_off = MTD1_ENV_OFF_132;
-		cfg->mtd6_size = MTD6_SIZE_132;
-		cfg->ih_name = "G7615 BootWeb";
-		cfg->bootcmd_val =
-			"mw.l 0x8c000000 0; nand read 0x8e000000 0x1100000 0x40000; "
-			"bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig";
-		cfg->oem_bootcmd_fallback = is_hx5 ?
-			"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock12 ro "
-			"rootfstype=jffs2 pcie_pme=nomsi  vid=155 mem=$(memsize) patch=9ef80000;"
-			"bootm 0x88000240#conf@132SG;" :
-			"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock12 ro "
-			"rootfstype=jffs2 pcie_pme=nomsi vid=55 mem=$(memsize) patch=9ef80000;"
-			"bootm 0x88000240#conf@132SG;";
 	} else {
 		if (s6 != MTD6_SIZE_131) {
 			fprintf(stderr, "Error: mtd%d size=0x%x mismatch (expected 0x%x)\n",

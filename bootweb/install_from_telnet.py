@@ -67,6 +67,12 @@ def detect_oem_layout(mtd_txt: str) -> tuple[str, list[tuple[int, str]]]:
 
     if (parts.get(1) == (0x00300000, 0x20000, "u-boot")
             and parts.get(6) == (0x00600000, 0x20000, "middle")
+            and parts.get(7) == (0x03000000, 0x20000, "kernel1")
+            and parts.get(8) == (0x03000000, 0x20000, "kernel2")):
+        return "G7615AV5", BACKUP_G7615
+
+    if (parts.get(1) == (0x00300000, 0x20000, "u-boot")
+            and parts.get(6) == (0x00600000, 0x20000, "middle")
             and parts.get(7) == (0x02800000, 0x20000, "kernel1")
             and parts.get(8) == (0x02800000, 0x20000, "kernel2")):
         if "HX5" in mtd_txt or "vid=155" in mtd_txt:
@@ -346,20 +352,14 @@ def main() -> int:
     ap.add_argument("--no-reboot", action="store_true")
     args = ap.parse_args()
 
-    bootweb_uimage = os.path.join(here, "bootweb.uImage")
-    bootweb_g7615_uimage = os.path.join(here, "bootweb-g7615.uImage")
     ctl_bin = os.path.join(here, "ctl", "zx_bootweb_ctl")
     zx_recv_bin = os.path.join(repo_root, "windows-flasher", "zx_recv")
 
-    for p in (bootweb_uimage, bootweb_g7615_uimage, ctl_bin, zx_recv_bin):
+    for p in (ctl_bin, zx_recv_bin):
         if not os.path.isfile(p):
             print(f"ERROR: missing required file: {p}", file=sys.stderr)
             return 1
 
-    bw_data_map = {
-        "bootweb.uImage": open(bootweb_uimage, "rb").read(),
-        "bootweb-g7615.uImage": open(bootweb_g7615_uimage, "rb").read(),
-    }
     ctl_data = open(ctl_bin, "rb").read()
     recv_data = open(zx_recv_bin, "rb").read()
 
@@ -385,13 +385,21 @@ def main() -> int:
         if rc != 0:
             raise RuntimeError(f"Failed reading /proc/mtd:\n{mtd_txt}")
         model, backup_list = detect_oem_layout(mtd_txt)
-        if model in ("F7610M0", "G7615", "HX5-FM1Pro") and ubi_data is not None:
+        if model in ("F7610M0", "G7615", "HX5-FM1Pro", "G7615AV5") and ubi_data is not None:
             raise RuntimeError(
                 f"{model} OEM mtd8 is smaller than unified UBI partition. "
-                "Please install BootWeb without --ubi, then use BootWeb Web UI ('重建 UBI') to flash PonWrt."
+                "Please install BootWeb without --ubi, then use BootWeb Web UI ('重建 UBI') to flash PonWrt/ZWRT."
             )
-        bw_name = "bootweb-g7615.uImage" if model in ("G7615", "HX5-FM1Pro") else "bootweb.uImage"
-        bw_data = bw_data_map[bw_name]
+        if model == "G7615AV5":
+            bw_name = "bootweb-g7615av5.uImage"
+        elif model in ("G7615", "HX5-FM1Pro"):
+            bw_name = "bootweb-g7615.uImage"
+        else:
+            bw_name = "bootweb.uImage"
+        bw_path = os.path.join(here, bw_name)
+        if not os.path.isfile(bw_path):
+            raise RuntimeError(f"Missing BootWeb image for {model}: {bw_path}")
+        bw_data = open(bw_path, "rb").read()
         print(f"[OK] Verified {model} /proc/mtd layout (image: {bw_name}).")
 
         print(f"[2/6] Injecting zx_recv ({len(recv_data)} B) & pushing BootWeb tools ...")
@@ -416,8 +424,8 @@ def main() -> int:
                 blob = pull_mtd_partition(tn, args.host, idx, dst)
                 print(f"  [OK] mtd{idx} ({name}): {len(blob)} B, CRC32={zlib.crc32(blob)&0xFFFFFFFF:08x}")
                 if idx == 1:
-                    exp_sz = 0x300000 if model in ("G7615", "HX5-FM1Pro") else 0xE0000
-                    code_sz = 0x280000 if model in ("G7615", "HX5-FM1Pro") else 0xA0000
+                    exp_sz = 0x300000 if model in ("G7615", "HX5-FM1Pro", "G7615AV5") else 0xE0000
+                    code_sz = 0x280000 if model in ("G7615", "HX5-FM1Pro", "G7615AV5") else 0xA0000
                     code_part = blob[:code_sz]
                     if len(blob) != exp_sz or code_part.count(0xFF) == len(code_part):
                         raise RuntimeError("mtd1 backup looks invalid/erased!")
@@ -437,7 +445,7 @@ def main() -> int:
         else:
             print("[4/6] Skipping mtd8 flash.")
 
-        env_off = "0x280000" if model in ("G7615", "HX5-FM1Pro") else "0xA0000"
+        env_off = "0x280000" if model in ("G7615", "HX5-FM1Pro", "G7615AV5") else "0xA0000"
         print(f"[5/6] Installing BootWeb to mtd6 and configuring mtd1+{env_off} env ...")
         rc, out = tn.exec_cmd(f"/tmp/zx_bootweb_ctl install /tmp/{bw_name}", timeout=30.0)
         if rc != 0:
@@ -459,7 +467,8 @@ def main() -> int:
 
         tn.exec_cmd(
             "rm -f /tmp/zx_recv /tmp/zx_bootweb_ctl "
-            "/tmp/bootweb.uImage /tmp/bootweb-g7615.uImage /tmp/send.out "
+            "/tmp/bootweb.uImage /tmp/bootweb-g7615.uImage "
+            "/tmp/bootweb-g7615av5.uImage /tmp/send.out "
             "/upgtempfile/ponwrt-factory-ubi.bin /upgtempfile/zx_recv",
             timeout=8.0,
         )
