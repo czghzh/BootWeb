@@ -6,6 +6,7 @@
 *.zip
 __pycache__/
 dist/
+.DS_Store
 bootweb/backups/
 bootweb/ctl/zx_bootweb_ctl
 bootweb/ctl/zx_bootweb_ctl_ponwrt
@@ -14,3 +15,9 @@ windows-flasher/flasher-linux-cli
 windows-flasher/embedded_payloads.h
 windows-flasher/support/
 windows-flasher/.dist_stage/
+macos-flasher/zx_recv
+macos-flasher/macos-flasher-cli
+macos-flasher/embedded_payloads.h
+macos-flasher/support/
+macos-flasher/.dist_stage/
+macos-flasher/BootWeb刷机工具.app

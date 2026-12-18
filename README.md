@@ -1,6 +1,6 @@
 # BootWeb — 网页版 U-Boot 恢复台
 
-**BootWeb** 是专为 **`ZX279131`（F7610 / F7610U / F4610U / F7610M0）**、**`ZX279132`（G7615 / HX5-FM1Pro）** 与 **`ZX279133`（G7615AV5 / G7611V2）** 编写的**免拆机、裸机运行**极简引导器与 Web 恢复控制台（类 Breed / 网页不死 U-Boot 体验），以及配套的 Windows / Linux 自动识别免拆安装工具（256 MiB SPI-NAND）。
+**BootWeb** 是专为 **`ZX279131`（F7610 / F7610U / F4610U / F7610M0）**、**`ZX279132`（G7615 / HX5-FM1Pro）** 与 **`ZX279133`（G7615AV5 / G7611V2 / G7715V5）** 编写的**免拆机、裸机运行**极简引导器与 Web 恢复控制台（类 Breed / 网页不死 U-Boot 体验），以及配套的 Windows / Linux 自动识别免拆安装工具（256 MiB SPI-NAND）。
 
 > 相关固件源码仓库：https://github.com/czghzh/openwrt
 
@@ -24,14 +24,14 @@
    - 不替换原厂 RSA 校验链中的引导主体，仅将 `50~75 KiB` 左右的裸机 `bootweb.uImage` / `bootweb-g7615.uImage` / `bootweb-133.uImage` 写入空闲 `middleware` / `middle`（`mtd6`）分区，并在原厂 U-Boot 环境变量区配置引导指令与 `.flags=bootcmd:sr` 保护锁护栏。
    - 内核与闪存驱动内置物理块写保护白名单，严格禁止擦写引导主体、`others`、`parameter-tags`/`parameter_tags`（设备参数）、`wlan`（Wi-Fi 校准）、`usercfg`（原厂配置）与 `kernel1`（原厂主系统）。
 2. **开箱即用网页恢复台（`http://192.168.1.1/`）**：
-   - 裸机直接驱动 **`ZX279131` / `ZX279132`（含 G7615 2.5G + 3×1G LAN） / `ZX279133`（G7615AV5 2.5G + 3×1G LAN 与 G7611V2 4×1G LAN）** 交换机 / NP / PP DMA / MDIO（自动清除原厂 U-Boot 对 PHY 设置的掉电标志），网线插入任意 LAN 口即可连接。
+   - 裸机直接驱动 **`ZX279131` / `ZX279132`（含 G7615 2.5G + 3×1G LAN） / `ZX279133`（G7615AV5 2.5G + 3×1G LAN、G7611V2 4×1G LAN 与 G7715V5）** 交换机 / NP / PP DMA / MDIO（自动清除原厂 U-Boot 对 PHY 设置的掉电标志），网线插入任意 LAN 口即可连接。
    - 内置轻量 DHCP 服务（自动为电脑下发 `192.168.1.100/24`）及流式 HTTP / TCP 栈，支持浏览器直接上传大容量固件。
 3. **一键「重建 UBI」释放大空间 + 运行时设备树兼容**：
-   - 首次刷机前可在恢复台一键点击 **「重建 UBI」**，将原厂拆分的多段后端应用/数据分区整理为完整连续的大 UBI 分区（`ZX279131` 为 **201.5 MiB**，`G7615 / HX5-FM1Pro` 为 **193 MiB**，`ZX279133` `G7615AV5 / G7611V2` 为 **185 MiB**）。
+   - 首次刷机前可在恢复台一键点击 **「重建 UBI」**，将原厂拆分的多段后端应用/数据分区整理为完整连续的大 UBI 分区（`ZX279131` 为 **201.5 MiB**，`G7615 / HX5-FM1Pro` 为 **193 MiB**，`ZX279133` `G7615AV5 / G7611V2 / G7715V5` 为 **185 MiB**）。
    - 同时内置 **运行时 FIT-FDT 动态修补**：即使刷入按旧版分区表打包的固件，BootWeb 也会在加载进内存引导时自动修补设备树分区的长度与节点，并重算外层 FIT 哈希（CRC32 + SHA-1）。
 4. **网页自升级与全部分区单独备份**：
-   - 内置 **「更新 BootWeb」** 卡片：上传新版 `bootweb.uImage`（`G7615 / HX5-FM1Pro` 对应 `bootweb-g7615.uImage`，`G7615AV5 / G7611V2` 对应 `bootweb-133.uImage`）时自动执行 8 项安全校验（体积范围、Legacy `uImage` 魔数、头/数据 CRC32、加载/入口地址 `0x8f000000`、ARM64 Standalone 类型与镜像标识），仅刷写恢复引导块并保留状态分区，支持一键重启直接体验新版。
-   - 内置全部分区单独流式打包下载（含引导/校准分区与原厂系统/插件分区：`ZX279131` 为 `mtd0`~`mtd12`，`G7615 / HX5-FM1Pro / G7615AV5 / G7611V2` 为 `mtd1`~`mtd11`），首次刷机及「重建 UBI」前可随时逐个下载保存本地备份。
+   - 内置 **「更新 BootWeb」** 卡片：上传新版 `bootweb.uImage`（`G7615 / HX5-FM1Pro` 对应 `bootweb-g7615.uImage`，`G7615AV5 / G7611V2 / G7715V5` 对应 `bootweb-133.uImage`）时自动执行 8 项安全校验（体积范围、Legacy `uImage` 魔数、头/数据 CRC32、加载/入口地址 `0x8f000000`、ARM64 Standalone 类型与镜像标识），仅刷写恢复引导块并保留状态分区，支持一键重启直接体验新版。
+   - 内置全部分区单独流式打包下载（含引导/校准分区与原厂系统/插件分区：`ZX279131` 为 `mtd0`~`mtd12`，`G7615 / HX5-FM1Pro` 为 `mtd1`~`mtd11`，`G7615AV5 / G7611V2` 为 `mtd1`~`mtd11`，`G7715V5` 为 `mtd1`~`mtd13`），首次刷机及「重建 UBI」前可随时逐个下载保存本地备份。
 
 ---
 
@@ -51,22 +51,27 @@ BootWeb/
 │   ├── ubi_flash.c             # UBI 扫描/合成、重建 UBI、FIT-FDT 动态修补、BootWeb 自升级
 │   ├── eth_httpd.c             # PP/NP/Switch/MDIO 裸机网卡驱动 + ARP/ICMP/DHCP/TCP/HTTP 服务
 │   ├── eth_zx279132_hw.h       # ZX279132 (G7615 / HX5-FM1Pro) 交换机/MDIO/2.5G PHY 硬件初始化
-│   ├── eth_zx279133_hw.h       # ZX279133 (G7615AV5 / G7611V2) NP/Chip_201/MDIO/GEPHY/2.5G PHY 硬件初始化
+│   ├── eth_zx279133_hw.h       # ZX279133 (G7615AV5 / G7611V2 / G7715V5) NP/Chip_201/MDIO/GEPHY/2.5G PHY 硬件初始化
 │   ├── webui.h                 # 恢复台单页 HTML/JS 界面
 │   ├── mkimage_standalone.py   # 生成带 64 字节 Legacy uImage 头的 bootweb*.uImage
 │   ├── install_from_telnet.py  # Linux 下通过原厂 Telnet 免拆安装与分区备份脚本
 │   └── ctl/
 │       ├── zx_bootweb_ctl.c    # 设备端管理与安装工具（支持 OEM 与 OpenWrt）
 │       └── zx-boot             # OpenWrt 系统内快捷命令封装脚本
-└── windows-flasher/            # Windows / Linux 免拆高速推送安装器源码
-    ├── zx_recv.c               # 注入至设备内存的零依赖 AArch64 TCP 文件接收器
-    ├── flasher_core.c / .h     # 核心安装流程（出站 TCP 推包，规避 Windows 防火墙入站拦截）
-    ├── win_main.c              # Windows 原生 Win32 GUI 客户端源码
-    ├── linux_cli.c             # Linux 命令行安装客户端源码
-    ├── gen_embed.py            # 将 bootweb.uImage / bootweb-g7615.uImage / bootweb-133.uImage / zx_bootweb_ctl / zx_recv 打包内嵌为 C 头文件
-    ├── flash-bootweb.ps1       # Windows 纯 PowerShell 备选安装脚本
-    ├── 一键刷机.bat            # Windows 一键启动脚本批处理
-    └── 使用说明.txt            # 打包随附的用户中文说明
+├── windows-flasher/            # Windows / Linux 免拆高速推送安装器源码
+│   ├── zx_recv.c               # 注入至设备内存的零依赖 AArch64 TCP 文件接收器
+│   ├── flasher_core.c / .h     # 核心安装流程（出站 TCP 推包，规避 Windows 防火墙入站拦截）
+│   ├── win_main.c              # Windows 原生 Win32 GUI 客户端源码
+│   ├── linux_cli.c             # Linux 命令行安装客户端源码
+│   ├── gen_embed.py            # 将 bootweb.uImage / bootweb-g7615.uImage / bootweb-133.uImage / zx_bootweb_ctl / zx_recv 打包内嵌为 C 头文件
+│   ├── flash-bootweb.ps1       # Windows 纯 PowerShell 备选安装脚本
+│   ├── 一键刷机.bat            # Windows 一键启动脚本批处理
+│   └── 使用说明.txt            # 打包随附的用户中文说明
+└── macos-flasher/              # macOS 免拆高速推送安装器源码（Cocoa GUI + 命令行客户端）
+    ├── mac_main.m              # macOS 原生 Cocoa GUI 客户端源码
+    ├── macos_cli.c             # macOS 命令行安装客户端源码
+    ├── Info.plist              # App 包配置
+    └── Makefile                # 编译与打包入口（复用 ../windows-flasher/flasher_core.c 与 gen_embed.py）
 ```
 
 ---
@@ -99,7 +104,23 @@ python3 bootweb/install_from_telnet.py --host 192.168.1.1
 
 常用可选参数：`--port 23`、`--user root`、`--password Zte521`、`--skip-backup`、`--ubi <factory-ubi.bin>`、`--no-reboot`。
 
+#### 方式 C：macOS 一键刷机工具
+
+先编译生成产物（见下文编译章节），得到 `dist/BootWeb刷机工具.app` 与 `dist/macos-flasher-cli`：
+
+- **图形界面**：双击 `BootWeb刷机工具.app`，确认 IP/账号后点击 **「一键刷入 BootWeb 引导」**，完成后可在弹出对话框中直接在浏览器打开 `http://<设备 IP>/` 刷入固件。
+- **命令行**：
+  ```bash
+  ./macos-flasher-cli status 192.168.1.1 23          # 探测设备状态
+  ./macos-flasher-cli install 192.168.1.1 23          # 一键刷入 BootWeb 引导
+  ./macos-flasher-cli bootweb 192.168.1.1 23          # 原厂重启进入 BootWeb
+  ./macos-flasher-cli verify-upload 192.168.1.1 23    # 仅传输 CRC32 校验，不改动 Flash
+  ```
+
+> macOS 打包需要 `zx_recv`（路由器端 AArch64 裸机接收器）的交叉编译工具链（`aarch64-linux-gnu-gcc` 或 OpenWrt `staging_dir`）。若未安装交叉工具链，可先编译出 `bootweb` 产物并手动准备 `embedded_payloads.h`，或仅在 Linux/Windows 机上打包再将 `.app` 拷贝到 macOS 使用。
+
 ---
+
 
 ### 第二步：在 BootWeb 网页刷入系统固件
 
@@ -130,14 +151,14 @@ python3 bootweb/install_from_telnet.py --host 192.168.1.1
 
 ### 第四步：升级 BootWeb 自身
 
-- **网页端升级（推荐）**：进入 `http://192.168.1.1/`，在 **「更新 BootWeb」** 区域选择新版镜像（`ZX279131` 机型为 `bootweb.uImage`，`ZX279132` `G7615 / HX5-FM1Pro` 机型为 `bootweb-g7615.uImage`，`ZX279133` `G7615AV5 / G7611V2` 机型为 `bootweb-133.uImage`，体积均在 `4 KiB ~ 256 KiB` 之间），点击 **「上传并更新 BootWeb」**，提示校验写入成功后点击「立即重启设备」即可进入新版恢复台。
+- **网页端升级（推荐）**：进入 `http://192.168.1.1/`，在 **「更新 BootWeb」** 区域选择新版镜像（`ZX279131` 机型为 `bootweb.uImage`，`ZX279132` `G7615 / HX5-FM1Pro` 机型为 `bootweb-g7615.uImage`，`ZX279133` `G7615AV5 / G7611V2 / G7715V5` 机型为 `bootweb-133.uImage`，体积均在 `4 KiB ~ 256 KiB` 之间），点击 **「上传并更新 BootWeb」**，提示校验写入成功后点击「立即重启设备」即可进入新版恢复台。
 - **OpenWrt 命令行升级**：
   ```sh
   # ZX279131 (F7610 / F7610U / F4610U / F7610M0)
   zx_bootweb_ctl update-bootweb /tmp/bootweb.uImage
   # ZX279132 (G7615 / HX5-FM1Pro)
   zx_bootweb_ctl update-bootweb /tmp/bootweb-g7615.uImage
-  # ZX279133 (G7615AV5 / G7611V2)
+  # ZX279133 (G7615AV5 / G7611V2 / G7715V5)
   zx_bootweb_ctl update-bootweb /tmp/bootweb-133.uImage
   ```
 
@@ -145,13 +166,13 @@ python3 bootweb/install_from_telnet.py --host 192.168.1.1
 
 ### 第五步：分区备份还原与原厂系统启动 / 卸载
 
-`bootrom`、`u-boot`、配置校准分区及原厂主系统 `kernel1`（`ZX279131` 为 `mtd0 ~ mtd7`；`G7615 / HX5-FM1Pro / G7615AV5 / G7611V2` 为 `mtd0 ~ mtd6`）始终保持只读保护且未被改动，回原厂无需还原这些分区。
+`bootrom`、`u-boot`、配置校准分区及原厂主系统 `kernel1`（`ZX279131` 为 `mtd0 ~ mtd7`；`G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 / G7715V5` 为 `mtd0 ~ mtd6`）始终保持只读保护且未被改动，回原厂无需还原这些分区。
 
 1. **未刷入 OpenWrt 时自动引导原厂系统**：
    - 若用户尚未点击「重建 UBI」或未刷入 OpenWrt（或已还原 `kernel2 ~ 末尾`），后续断电或正常重启设备时 BootWeb 会自动检测到原厂 `kernel1` 有效并直接引导进入原厂系统（通电时按住 WiFi / WPS / LED 键仍可随时回到 BootWeb 恢复台）。
 2. **还原 `kernel2` ~ 末尾原厂分区（可展开/叠合批量上传）**：
    - 若此前执行过「重建 UBI」，请在 **「分区还原与原厂系统」** 区域点击展开 **`▶ 展开原厂分区还原列表`**。
-   - 按行逐个选齐被「重建 UBI」覆盖的分区原厂备份文件（F7610 / F7610M0 为 `mtd8~mtd11`；F7610U / F4610U 为 `mtd8~mtd12`；G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 网页恢复台对应为 `mtd7~mtd10`）后，点击底部唯一的 **「上传并还原」** 按钮（未选齐时按钮保持禁用），BootWeb 将按顺序直接擦写覆盖原有 UBI 头并逐页校验写回原厂格式（无需预先手动还原 UBI 格式）。
+   - 按行逐个选齐被「重建 UBI」覆盖的分区原厂备份文件（F7610 / F7610M0 为 `mtd8~mtd11`；F7610U / F4610U 为 `mtd8~mtd12`；G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 网页恢复台对应为 `mtd7~mtd10`，`G7715V5` 对应为 `mtd7~mtd13`）后，点击底部唯一的 **「上传并还原」** 按钮（未选齐时按钮保持禁用），BootWeb 将按顺序直接擦写覆盖原有 UBI 头并逐页校验写回原厂格式（无需预先手动还原 UBI 格式）。
 3. **引导进入原厂或彻底卸载 BootWeb**：
    - **「引导进入原厂系统（保留 BootWeb）」**：写入单次原厂启动标记并立即重启进入原厂 `kernel1`，同时保留 BootWeb 与按键进入能力。
    - **「卸载 BootWeb 并恢复原厂引导」**：校验原厂 `kernel1` 头完好后，自动恢复原厂 U-Boot 环境变量（移除 `.flags` 锁）并清空 BootWeb 所在分区（`middleware` / `middle`），重启后彻底卸载 BootWeb 并回到原厂系统。
@@ -166,6 +187,7 @@ python3 bootweb/install_from_telnet.py --host 192.168.1.1
 sudo apt update
 sudo apt install -y build-essential python3 gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
 ```
+在 macOS 上构建只需系统自带的 `clang`（用于 GUI/CLI 主机工具）；`zx_recv` 路由器端裸机接收器同样需要 `aarch64-linux-gnu-gcc`（或 OpenWrt `staging_dir`）。未安装交叉工具链时，`make` 会在生成 `zx_recv`/`embedded_payloads.h` 处报错，可先在有交叉工具链的机器上打包，再将产物拷贝到 macOS 使用。
 
 ### 一键编译与打包
 
@@ -178,8 +200,9 @@ make dist
 构建完成后将在 `dist/` 目录下生成以下文件：
 - `dist/bootweb.uImage` —— `ZX279131`（F7610 / F7610U / F4610U / F7610M0）BootWeb 裸机镜像（可用于网页自升级或命令行更新）
 - `dist/bootweb-g7615.uImage` —— `ZX279132`（G7615 / HX5-FM1Pro）专用 BootWeb 裸机镜像
-- `dist/bootweb-133.uImage` —— `ZX279133`（G7615AV5 / G7611V2）专用 BootWeb 裸机镜像
+- `dist/bootweb-133.uImage` —— `ZX279133`（G7615AV5 / G7611V2 / G7715V5）专用 BootWeb 裸机镜像
 - `dist/BootWeb-Windows刷机工具.zip` —— Windows 一键刷机工具完整发布包（已内嵌三平台镜像并自动识别机型）
+- `dist/BootWeb-macOS刷机工具.zip` —— macOS 一键刷机工具完整发布包（含 `BootWeb刷机工具.app` 与 `macos-flasher-cli`）
 - `dist/zx_bootweb_ctl` —— 设备端管理工具（静态链接，同时兼容原厂内核与 OpenWrt）
 - `dist/zx_bootweb_ctl_ponwrt` —— OpenWrt 系统精简版管理工具
 
@@ -215,7 +238,7 @@ make dist
 | `kernel1` (`mtd7`) | `0x01700000 .. 0x03F00000` | 40 MiB | **严格只读**，保留原厂主系统不触碰，支持网页备份下载 |
 | 统一 OpenWrt UBI 区 (`mtd8~mtd11`) | `0x03F00000 .. 0x10000000` | 193 MiB | 重建 UBI 前支持逐个下载 `kernel2`/`osgi1`/`osgi2`/`plugin_data` 备份；点击「重建 UBI」后整段管理为单一连续 UBI（自动跳过硬件坏块） |
 
-### 3. `ZX279133`（G7615AV5 / G7611V2，256 MiB SPI-NAND）
+### 3. `ZX279133`（G7615AV5 / G7611V2 / G7715V5，256 MiB SPI-NAND）
 
 | 区域 / 分区 | 偏移范围 | 大小 | BootWeb 权限与用途 |
 | --- | --- | --- | --- |

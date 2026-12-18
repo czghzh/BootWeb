@@ -7,6 +7,7 @@ bootweb:
 
 flasher: bootweb
 	$(MAKE) -C windows-flasher all
+	$(MAKE) -C macos-flasher all
 
 dist: bootweb
 	mkdir -p dist
@@ -16,8 +17,10 @@ dist: bootweb
 	cp bootweb/ctl/zx_bootweb_ctl dist/zx_bootweb_ctl
 	cp bootweb/ctl/zx_bootweb_ctl_ponwrt dist/zx_bootweb_ctl_ponwrt
 	$(MAKE) -C windows-flasher dist OUT_DIR="$(abspath dist)"
+	$(MAKE) -C macos-flasher dist OUT_DIR="$(abspath dist)"
 
 clean:
 	$(MAKE) -C bootweb clean
 	$(MAKE) -C windows-flasher clean
+	$(MAKE) -C macos-flasher clean
 	rm -rf dist

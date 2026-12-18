@@ -378,9 +378,9 @@ static int tn_exec(struct telnet_conn *tn, const char *cmd, int timeout_ms,
 				}
 			}
 			if (hit) {
-				char *after_done = hit + strlen(expect_pat);
-				if (strpbrk(after_done, "\r\n") != NULL)
-					break;
+				/* __DONE_ 标记已出现，表示命令已执行完毕，立即退出，
+				 * 不再等待后续换行，避免部分设备输出格式差异导致空转超时 */
+				break;
 			}
 		}
 		int rem_ms = (int)((deadline - time(NULL)) * 1000);
@@ -630,6 +630,11 @@ static int check_oem_mtd_table(const char *out, const char **detected_model,
 		    strstr(out, "mtd6: 00100000") != NULL && strstr(out, "\"middle\"") != NULL &&
 		    strstr(out, "mtd7: 02300000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
 		    strstr(out, "mtd8: 02300000") != NULL && strstr(out, "\"kernel2\"") != NULL;
+	int is_g7715v5 = strstr(out, "mtd1: 00300000") != NULL && strstr(out, "\"u-boot\"") != NULL &&
+			 strstr(out, "mtd6: 00600000") != NULL && strstr(out, "\"middle\"") != NULL &&
+			 strstr(out, "mtd7: 03000000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
+			 strstr(out, "mtd8: 03000000") != NULL && strstr(out, "\"kernel2\"") != NULL &&
+			 strstr(out, "mtd12: 02a60000") != NULL && strstr(out, "\"rootfs1\"") != NULL;
 	int is_g7615av5 = strstr(out, "mtd1: 00300000") != NULL && strstr(out, "\"u-boot\"") != NULL &&
 			  strstr(out, "mtd6: 00600000") != NULL && strstr(out, "\"middle\"") != NULL &&
 			  strstr(out, "mtd7: 03000000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
@@ -639,6 +644,13 @@ static int check_oem_mtd_table(const char *out, const char **detected_model,
 		       strstr(out, "mtd7: 02800000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
 		       strstr(out, "mtd8: 02800000") != NULL && strstr(out, "\"kernel2\"") != NULL;
 
+	if (is_g7715v5) {
+		if (detected_model)
+			*detected_model = "G7715V5";
+		if (bw_asset)
+			*bw_asset = "bootweb-133.uImage";
+		return 0;
+	}
 	if (is_g7615av5) {
 		if (detected_model)
 			*detected_model = (strstr(out, "G7611V2") || strstr(out, "vid=81")) ?
@@ -686,13 +698,22 @@ static int probe_http_ponwrt(const char *host)
 		 strstr(resp, "PonWrt") != NULL)) ? 1 : 0;
 }
 
+/* tn_exec 行输出回调：把设备返回的每一行通过 cb->log 发出，
+ * 避免长时间无日志让用户误以为检测卡住 */
+static void tn_exec_log_cb(void *ctx, const char *line)
+{
+	const struct flasher_callbacks *cb = (const struct flasher_callbacks *)ctx;
+	if (cb && cb->log && line && line[0])
+		cb->log(cb->ctx, line);
+}
+
 int flasher_check_status(const struct flasher_config *cfg,
 			 const struct flasher_callbacks *cb,
 			 int *out_state)
 {
 	sock_t s22, s23;
 	struct telnet_conn tn;
-	char out[4096];
+	char out[16384];
 	int rc = 0;
 
 	if (out_state)
@@ -732,12 +753,17 @@ int flasher_check_status(const struct flasher_config *cfg,
 		return -1;
 
 	emit_log(cb, "已登录原厂系统 Telnet，正在检查内核与分区表...");
-	if (tn_exec(&tn, "uname -a; cat /proc/cmdline 2>/dev/null; cat /proc/mtd", 8000, out, sizeof(out), &rc, NULL, NULL) == 0) {
+	if (tn_exec(&tn, "uname -a; cat /proc/cmdline 2>/dev/null; cat /proc/mtd", 8000, out, sizeof(out), &rc, tn_exec_log_cb, (void *)cb) == 0) {
 		const char *model = NULL;
 		if (check_oem_mtd_table(out, &model, NULL) == 0) {
 			emit_log(cb, "原厂分区校验: 识别为 %s（u-boot / mtd6 / kernel1 / kernel2 正常）", model);
 		} else {
-			emit_log(cb, "原厂分区校验: 与已知适配机型分区布局不符!\n%s", out);
+			/* 只打印前 300 字节，避免 HTML 页面污染日志 */
+			char head[320];
+			size_t n = strnlen(out, sizeof(head) - 1);
+			memcpy(head, out, n);
+			head[n] = '\0';
+			emit_log(cb, "原厂分区校验: 与已知适配机型分区布局不符!\n%.300s", head);
 		}
 	}
 	tn_close(&tn);
@@ -773,7 +799,7 @@ int flasher_install_bootweb(const struct flasher_config *cfg,
 	const char *bw_name = "bootweb.uImage";
 	const char *embed_names[2];
 	struct telnet_conn tn;
-	char out[8192];
+	char out[16384];
 	char cmd[256];
 	int rc = -1, i;
 
