@@ -37,6 +37,24 @@
 #define SW_BASE			0x1a000000UL
 
 #if defined(SOC_ZX279133)
+#if defined(SOC_D840L)
+/* Skyworth SK-D840L (ZX279133, no Chip201, RTL8221B on MDIO1) GPIOs */
+#define GPIO_BTN_RESET		0U	/* gpio0.0 (Reset, active-low) */
+#define GPIO_BTN_WLAN		23U	/* gpio1.7 (WPS) */
+#define GPIO_BTN_LED		23U
+#define GPIO_LED_POWER		10U	/* gpio0.10 */
+#define GPIO_LED_FAULT		9U	/* gpio0.9 (LOS) */
+#define GPIO_LED_PON		63U	/* gpio3.15 */
+#define GPIO_LED_WAN		24U	/* gpio1.8 (NET) */
+#define GPIO_LED_WLAN		24U
+#define GPIO_LED_LAN2		67U	/* gpio4.3 */
+#define GPIO_LED_LAN3		68U	/* gpio4.4 */
+#define GPIO_LED_LAN4		69U	/* gpio4.5 */
+#define GPIO_LED_USB		13U	/* gpio0.13 */
+#define GPIO_PHY_RST		0xffffffffU
+#define GPIO_CHIP201_RST	0xffffffffU
+#define MDIO1_BASE		0x14f02000UL
+#else
 /* G7615AV5 (ZX279133) GPIOs & 16-bit shift-register LED expander */
 #define SR_GPIO_PIN(n)		(0x100U | (uint32_t)(n))
 #define GPIO_SR_DATA		23U
@@ -66,6 +84,7 @@
 #define GPIO_G7611V2_LED_LOS	27U	/* gpio1.11 (FAULT / LOS red LED) */
 #define GPIO_G7611V2_LED_WAN	28U	/* gpio1.12 */
 #define GPIO_G7611V2_LED_WLAN	29U	/* gpio1.13 */
+#endif /* SOC_D840L */
 
 #define SSP0_BASE		0x14f05000UL
 #define PPS_BASE		0x18000000UL
@@ -102,7 +121,31 @@
 #define NAND_TOTAL_BLOCKS	2048U
 
 /* Partition boundaries (128 KiB block indices) */
-#if defined(SOC_ZX279133)
+#if defined(SOC_D840L)
+#define BOOTWEB_IH_NAME		"SK-D840L BootWeb"
+#define BOOTWEB_IH_NAME_LEN	16U
+
+#define MTD1_UBOOT_START_BLK	0U
+#define MTD1_UBOOT_NR_BLKS	16U	/* 2 MiB */
+#define MTD1_ENV_START_BLK	12U	/* 0x00180000 */
+#define MTD1_ENV_NR_BLKS	4U	/* block 12 + bad-block spares 13..15 */
+
+#define MTD3_PTAG_START_BLK	232U	/* 0x01d00000 = 3 MiB @ 0x1d00000 */
+#define MTD3_PTAG_NR_BLKS	24U
+
+#define MTD6_MW_START_BLK	198U	/* BootWeb slot: others + 0xC0000 */
+#define MTD6_MW_NR_BLKS		2U	/* block 198 image, block 199 state (others = blocks 192..199) */
+
+#define KERNEL1_START_BLK	64U	/* 0x00800000 OEM kernel1, 6 MiB @ 0x800000 */
+#define FIRST_RESTORABLE_MTD_IDX 6U	/* D840L web UI does not expose per-partition restore */
+
+#define MTD8_K2_START_BLK	16U	/* 0x00200000 kernel (RAW FIT), 22 MiB */
+#define MTD8_K2_NR_BLKS		176U
+
+#define UBI_PART_START_BLK	256U	/* 0x02000000 ubi, 224 MiB */
+#define UBI_PART_NR_BLKS	1792U
+#define UBI_PART_MAX_BLKS	UBI_PART_NR_BLKS
+#elif defined(SOC_ZX279133)
 #define BOOTWEB_IH_NAME		"ZX133 BootWeb"
 #define BOOTWEB_IH_NAME_LEN	13U
 
@@ -178,7 +221,11 @@
 #define UBI_DEFAULT_SEQ		0x5a584257U
 
 #define BOOTWEB_VERSION		"v2.0"
+#if defined(SOC_D840L)
+#define BOOTWEB_MAX_UIMAGE_SIZE	0x20000U /* 128 KiB single NAND block slot */
+#else
 #define BOOTWEB_MAX_UIMAGE_SIZE	0x40000U /* 256 KiB (matches U-Boot nand read 0x40000) */
+#endif
 
 /* Boot state in mtd6 */
 #define ZXBW_STATE_MAGIC	0x5742585aU /* "ZXBW" LE */
@@ -196,6 +243,7 @@
 #define ZXBW_BOARD_G7611V2	0x60U
 #define ZXBW_BOARD_G7615_CT	0x70U
 #define ZXBW_BOARD_G7715V5	0x80U
+#define ZXBW_BOARD_D840L	0x90U
 
 struct zxbw_state {
 	uint32_t magic;

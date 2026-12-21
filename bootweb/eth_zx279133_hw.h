@@ -87,6 +87,9 @@ static uint8_t g_np_port[BW_NR_PORTS] = { 5, 2, 3, 4 };
 static uint8_t g_phy_addr[BW_NR_PORTS] = { 1, 11, 12, 13 };
 static int g_phy_state[BW_NR_PORTS];
 static int g_has_chip201;
+#if defined(SOC_D840L)
+static int g_lan1_phy_ok;
+#endif
 static int g_lan1_sds_mode = -1;
 static uint32_t g_rx_idx[24];
 static uint32_t g_tx_idx;
@@ -158,6 +161,50 @@ static int mdio_write_mmd(int addr, int devad, uint16_t reg, uint16_t val)
 		return -1;
 	return mdio_write_reg(addr, 14, val);
 }
+
+#if defined(SOC_D840L)
+/* ---------- D840L: MDIO1 (0x14f02000) Clause-45 master for RTL8221B @5 ---------- */
+static int mdio1_transfer(uint32_t control)
+{
+	uint32_t i;
+
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_STAT, 0U);
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_CMD, control | 0x4000U);
+	for (i = 0; i < 2000U; i++) {
+		if (mmio_r32(MDIO1_BASE + ZX33_MDIO_STAT) & 1U)
+			break;
+		udelay(5);
+	}
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_STAT, 0U);
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_CMD, control);
+	return (i < 2000U) ? 0 : -1;
+}
+
+static int mdio1_read_c45(int addr, int devad, int reg)
+{
+	uint32_t ctl = (1U << 13) | (1U << 12) |
+		       (((uint32_t)addr & 0x1fU) << 5) | ((uint32_t)devad & 0x1fU);
+
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_C45REG, (uint32_t)reg & 0xffffU);
+	if (mdio1_transfer(ctl) != 0)
+		return -1;
+	if (mdio1_transfer(ctl | (3U << 10)) != 0)
+		return -1;
+	return (int)(mmio_r32(MDIO1_BASE + ZX33_MDIO_RDATA) & 0xffffU);
+}
+
+static int mdio1_write_c45(int addr, int devad, int reg, uint16_t val)
+{
+	uint32_t ctl = (1U << 13) | (1U << 12) |
+		       (((uint32_t)addr & 0x1fU) << 5) | ((uint32_t)devad & 0x1fU);
+
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_WDATA, val);
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_C45REG, (uint32_t)reg & 0xffffU);
+	if (mdio1_transfer(ctl) != 0)
+		return -1;
+	return mdio1_transfer(ctl | (1U << 10));
+}
+#endif /* SOC_D840L */
 
 /* ---------- SSP0 & Chip_201 (LAN1 2.5G companion) ---------- */
 #define ZX33_SSP_COM_CTRL	(SSP0_BASE + 0x04UL)
@@ -860,6 +907,24 @@ static void rtl8221b_serdes_setup(int addr, int arm_loopback)
 
 static void phy_poll_lan1(void)
 {
+#if defined(SOC_D840L)
+	int st;
+	int up;
+
+	if (!g_lan1_phy_ok)
+		return;
+	st = mdio1_read_c45(g_phy_addr[0], 1, 1); /* PMA/PMD status1 */
+	up = (st >= 0 && (st & 0x0004)) ? 1 : 0;
+	if (up) {
+		if (g_phy_state[0] != 1) {
+			g_phy_state[0] = 1;
+			bprintf("[BootWeb] LAN1 link up (RTL8221B 2500base-x)\n");
+		}
+	} else if (g_phy_state[0] != -1) {
+		g_phy_state[0] = -1;
+	}
+	return;
+#else
 	int addr = g_phy_addr[0];
 	int bmsr, physr, sds_raw, spd, dpx, is_2p5g, key;
 
@@ -915,6 +980,7 @@ static void phy_poll_lan1(void)
 			spd == 3 ? "2500M" : (spd == 2 ? "1000M" : (spd == 1 ? "100M" : "10M")),
 			dpx ? "full" : "half");
 	}
+#endif /* SOC_D840L */
 }
 
 static void phy_poll_once(void)
@@ -964,6 +1030,203 @@ static void phy_poll_once(void)
 		}
 	}
 }
+
+#if defined(SOC_D840L)
+/* ---------- D840L LAN1: Uni-SerDes 2500BASE-X + XPCS0 + XMAC0 + RTL8221B (MDIO1@5) ---------- */
+static const uint32_t g_d840l_uni_2500_profile[49] = {
+	0xe0000004U, 0x4fa8c0a2U, 0x013e8604U, 0x1f51c8f3U,
+	0x00000044U, 0x00194000U, 0x0b080000U, 0x00238220U,
+	0x80000100U, 0x00050000U, 0x0c633830U, 0x00000000U,
+	0x00000020U, 0x00002000U, 0x00000000U, 0x00ff0000U,
+	0x05a85100U, 0x00000000U, 0x04005b6aU, 0x60002220U,
+	0x34000003U, 0x00000408U, 0x00000080U, 0x00000000U,
+	0x200574a8U, 0x00649052U, 0x01000000U, 0x40007700U,
+	0xa9004000U, 0x01108002U, 0x000000daU, 0x800000c8U,
+	0x10371037U, 0x01000200U, 0x00020001U, 0x10000000U,
+	0x0000001cU, 0x802dc000U, 0x000000ffU, 0x55555500U,
+	0x55555555U, 0x00555555U, 0x30000818U, 0x40002000U,
+	0x0000000cU, 0x01000000U, 0x00000080U, 0x00010000U,
+	0x00000000U,
+};
+
+static inline uintptr_t xpcs0_reg(int devad, int reg)
+{
+	return XPCS_BASE + ((uintptr_t)(uint32_t)devad << 18) +
+	       ((uintptr_t)(uint32_t)reg << 2);
+}
+
+static uint32_t xpcs0_r(int devad, int reg)
+{
+	return mmio_r32(xpcs0_reg(devad, reg)) & 0xffffU;
+}
+
+static void xpcs0_w(int devad, int reg, uint32_t val)
+{
+	mmio_w32(xpcs0_reg(devad, reg), val);
+}
+
+static void xpcs0_mod(int devad, int reg, uint32_t mask, uint32_t set)
+{
+	uintptr_t a = xpcs0_reg(devad, reg);
+	uint32_t v = mmio_r32(a);
+	mmio_w32(a, (v & ~mask) | set);
+}
+
+static void d840l_xmac0_enable(int en)
+{
+	uintptr_t xm = ZX33_XMAC_BASE(0);
+	uint32_t tx = mmio_r32(xm + 0x000UL);
+	uint32_t rx = mmio_r32(xm + 0x010UL);
+
+	mmio_w32(xm + 0x000UL, en ? (tx | 1U) : (tx & ~1U));
+	mmio_w32(xm + 0x010UL, en ? (rx | 1U) : (rx & ~1U));
+}
+
+static void d840l_xpcs0_init(void)
+{
+	uint32_t i;
+
+	for (i = 0; i < 500U; i++) {
+		if (!(xpcs0_r(3, 0) & 0x8000U))
+			break;
+		udelay(1000);
+	}
+	for (i = 0; i < 500U; i++) {
+		if (!(xpcs0_r(31, 0) & 0x8000U))
+			break;
+		udelay(1000);
+	}
+	xpcs0_mod(31, 0x8001, (1U << 3) | (1U << 8), 0U);
+}
+
+static void d840l_xpcs0_2500basex_quirk(void)
+{
+	uint32_t i, st;
+
+	d840l_xpcs0_init();
+	xpcs0_mod(31, 0, (1U << 12), 0U);			/* AN enable off */
+	xpcs0_mod(31, 0x8001, (1U << 0) | (1U << 3) | (1U << 4) | (1U << 8), 0U);
+	xpcs0_mod(31, 0x8000, (1U << 9) | (1U << 2), 0U);	/* MAC_AUTO_SW, 2G5_EN off */
+	xpcs0_mod(3, 0x8000, (1U << 2), 0U);			/* PCS 2G5_EN off */
+	xpcs0_w(3, 7, 0x0eU);					/* PCS type 2500BASE-X */
+	xpcs0_mod(1, 0, (1U << 13), 0U);			/* PMA SPEED_SEL off */
+	xpcs0_mod(1, 0, (1U << 11), (1U << 11));		/* PMA low power */
+	udelay(1000);
+	xpcs0_mod(1, 0, (1U << 11), 0U);
+	for (i = 0; i < 200U; i++) {
+		st = xpcs0_r(3, 0x8010);
+		if ((st & 0x1cU) == 0x10U)	/* PSEQ Power_Good */
+			break;
+		udelay(200);
+	}
+	xpcs0_mod(31, 0, (1U << 12) | (1U << 6) | (1U << 13) | (1U << 8),
+		  (1U << 6) | (1U << 8));
+	xpcs0_mod(31, 0x8000, (1U << 9) | (1U << 2) | (1U << 13), (1U << 13));
+	xpcs0_mod(31, 0x8001, (1U << 0) | (1U << 4) | (3U << 1), (2U << 1));
+	xpcs0_mod(3, 0x8005, (1U << 4), (1U << 4));		/* XPCS bypass */
+}
+
+static void d840l_lan1_init(void)
+{
+	uintptr_t xm = ZX33_XMAC_BASE(0);
+	uint32_t i, v, gate;
+	int id1, id2;
+
+	/* 1. Uni-SerDes 2500BASE-X mode profile */
+	reg_set_clr(TOPCRM_BASE + 0x70UL, 0U, (1U << 4) | (1U << 5));
+	mdelay(2);
+	reg_set_clr(TOPCRM_BASE + 0x70UL, (1U << 4) | (1U << 5), 0U);
+	mdelay(2);
+	for (i = 0; i < 49U; i++)
+		mmio_w32(SERDES_BASE + i * 4U, g_d840l_uni_2500_profile[i]);
+	reg_set_clr(SERDES_BASE + 0x54UL, 1U, 0U);
+	for (i = 0; i < 1000U; i++) {
+		if ((mmio_r32(SERDES_BASE + 0xccUL) & 7U) == 7U)
+			break;
+		udelay(2000);
+	}
+	mdelay(2);
+	bprintf("[BootWeb] D840L Uni-SerDes 2500base-x: pll=%08x rx=%08x\n",
+		mmio_r32(SERDES_BASE + 0xccUL), mmio_r32(SERDES_BASE + 0xe4UL));
+
+	/* 2. RTL8221B C45 init over MDIO1 (PHY addr 5) */
+	g_lan1_phy_ok = 0;
+	id1 = mdio1_read_c45(5, 1, 2);
+	id2 = mdio1_read_c45(5, 1, 3);
+	bprintf("[BootWeb] D840L MDIO1 phy@5 ID: %04x %04x\n", id1, id2);
+	if (id1 >= 0 && id2 >= 0 && id1 != 0xffff && id2 != 0xffff) {
+		g_lan1_phy_ok = 1;
+		v = (uint32_t)mdio1_read_c45(5, 1, 0);
+		if ((int)v >= 0 && (v & 0x800U)) {
+			mdio1_write_c45(5, 1, 0, (uint16_t)(v & ~0x800U));
+			mdelay(20);
+		}
+		v = (uint32_t)mdio1_read_c45(5, 30, 0x75f3);
+		if ((int)v >= 0)
+			mdio1_write_c45(5, 30, 0x75f3, (uint16_t)(v & ~1U));
+		v = (uint32_t)mdio1_read_c45(5, 30, 0x697a);
+		if ((int)v >= 0)
+			mdio1_write_c45(5, 30, 0x697a, (uint16_t)(v & ~0x3fU));
+		v = (uint32_t)mdio1_read_c45(5, 31, 0xa400);
+		if ((int)v >= 0)
+			mdio1_write_c45(5, 31, 0xa400, (uint16_t)(v | (1U << 14)));
+		for (i = 0; i < 30U; i++) {
+			udelay(10000);
+			v = (uint32_t)mdio1_read_c45(5, 31, 0xa434);
+			if ((int)v >= 0 && (v & 4U))
+				break;
+		}
+		v = (uint32_t)mdio1_read_c45(5, 31, 0xa400);
+		if ((int)v >= 0)
+			mdio1_write_c45(5, 31, 0xa400, (uint16_t)(v & ~(1U << 14)));
+		v = (uint32_t)mdio1_read_c45(5, 7, 0);
+		if ((int)v >= 0)
+			mdio1_write_c45(5, 7, 0, (uint16_t)(v & ~(1U << 9)));
+		v = (uint32_t)mdio1_read_c45(5, 30, 0x75b5);
+		if ((int)v >= 0)
+			mdio1_write_c45(5, 30, 0x75b5, (uint16_t)((v & ~0xfU) | 8U));
+		mdio1_write_c45(5, 30, 0x6a04, 0x0503U);
+		mdio1_write_c45(5, 30, 0x6f10, 0xd455U);
+		mdio1_write_c45(5, 30, 0x6f11, 0x8020U);
+	}
+
+	/* 3. XMAC0 + XPCS0 2500base-x */
+	d840l_xmac0_enable(0);
+	nppt_w(0x342c0U, 0U);
+	d840l_xpcs0_init();
+	v = mmio_r32(ZX33_NPPT_RST_REG);
+	mmio_w32(ZX33_NPPT_RST_REG, v & ~ZX33_NPPT_RST_XMAC(0));
+	mdelay(2);
+	mmio_w32(ZX33_NPPT_RST_REG, v | ZX33_NPPT_RST_XMAC(0));
+	udelay(200);
+	d840l_xpcs0_2500basex_quirk();
+
+	mmio_w32(xm + 0x000UL, 0x00010000U);
+	mmio_w32(xm + 0x000UL,
+		 (mmio_r32(xm + 0x000UL) & ~0xe0000000U) | (6U << 29));
+	mmio_w32(xm + 0x500UL, mmio_r32(xm + 0x500UL) & ~(1U << 24));
+	mmio_w32(xm + 0x010UL, 0x3e800286U);
+	mmio_w32(xm + 0x020UL, 0x80000001U);
+	mmio_w32(xm + 0x280UL, 2U);
+	mmio_w32(xm + 0x3400UL, mmio_r32(xm + 0x3400UL) | 0x200U);
+	gate = nppt_r(0x00b8U);
+	if (gate & (1U << 4))
+		nppt_w(0x00b8U, gate & ~(1U << 4));
+	nppt_w(0x343f0U, nppt_r(0x343f0U) & ~(1U << 4));
+	for (i = 0; i < 100U; i++) {
+		if (nppt_r(0x342a4U) & 1U)
+			break;
+		udelay(100);
+	}
+	udelay(4300);
+	nppt_w(0x342c0U, 1U);
+	if (gate & (1U << 4))
+		nppt_w(0x00b8U, gate);
+	d840l_xmac0_enable(1);
+	bprintf("[BootWeb] D840L LAN1 XMAC0/XPCS0 2500base-x link=%08x\n",
+		nppt_r(0x0084U));
+}
+#endif
 
 static void zx_eth_hw_init(const uint8_t mac[6])
 {
@@ -1017,6 +1280,13 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	mmio_w32(TOPCRM_BASE + 0x48U, mmio_r32(TOPCRM_BASE + 0x48U) | 0x1fd7U);
 	mmio_w32(LSP1CRPM_BASE + 0x04U, 0x0001381bU);
 	mmio_w32(LSP1CRPM_BASE + 0x14U, 0x3010181bU);
+#if defined(SOC_D840L)
+	/* D840L: also ungate/reset MDIO1 (RTL8221B C45 @0x14f02000) */
+	mmio_w32(LSP1CRPM_BASE + 0x08U, mmio_r32(LSP1CRPM_BASE + 0x08U) & ~(1U << 4));
+	mdelay(2);
+	mmio_w32(LSP1CRPM_BASE + 0x08U, 0x0001381bU);
+	mdelay(2);
+#endif
 	udelay(100);
 
 	v = mmio_r32(0x15600018UL);
@@ -1260,6 +1530,11 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 		g_np_port[0] = 5; g_np_port[1] = 2; g_np_port[2] = 3; g_np_port[3] = 4;
 		g_phy_addr[0] = 1; g_phy_addr[1] = 11; g_phy_addr[2] = 12; g_phy_addr[3] = 13;
 	}
+#if defined(SOC_D840L)
+	/* D840L: LAN1 = RTL8221B @ MDIO1 addr5 (C45); LAN2..4 = GEPHY 11/12/13 */
+	g_phy_addr[0] = 5;
+	g_phy_addr[1] = 11; g_phy_addr[2] = 12; g_phy_addr[3] = 13;
+#endif
 
 	g_has_chip201 = 0;
 	g_lan1_sds_mode = -1;
@@ -1282,6 +1557,26 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 		return;
 	}
 
+	#if defined(SOC_D840L)
+	/* D840L: SMAC1..3 for 1G LAN2..4, then LAN1 2.5G Uni-SerDes/XPCS/XMAC0/RTL8221B */
+	for (i = 1U; i < BW_NR_PORTS; i++) {
+		smac_init_port((int)i);
+		g_phy_state[i] = -1;
+	}
+	g_phy_state[0] = -1;
+	d840l_lan1_init();
+	/* Enable SIPC TX+RX+clk */
+	nppt_w(0x04000U, 3U);
+	/* Wake internal GEPHYs (11, 12, 13) if BMCR_PDOWN is set */
+	for (i = 1U; i < BW_NR_PORTS; i++) {
+		int bmcr = mdio_read_reg(g_phy_addr[i], 0x00);
+		if (bmcr >= 0 && (bmcr & 0x0800))
+			mdio_write_reg(g_phy_addr[i], 0x00,
+				       (uint16_t)(((uint32_t)bmcr & ~0x0800U) | 0x1200U));
+	}
+	phy_poll_once();
+	return;
+#endif
 	/* G7615AV5: Init SMAC1..3 for 1G LAN2..4 */
 	for (i = 1U; i < BW_NR_PORTS; i++) {
 		smac_init_port((int)i);
@@ -1335,7 +1630,11 @@ static void eth_tx_port(int port, const uint8_t *frame, uint32_t len)
 
 	if (len > 1536U || port < 0 || port >= BW_NR_PORTS)
 		return;
-	if (port == 0 && !hw_is_g7611v2() && !g_has_chip201)
+	if (port == 0 && !hw_is_g7611v2() && !g_has_chip201
+#if defined(SOC_D840L)
+	    && !g_lan1_phy_ok
+#endif
+	)
 		return;
 
 	while (g_tx_inflight >= 64U && tries++ < 50000) {

@@ -19,8 +19,9 @@ SRCS_C := hw.c ubi_flash.c eth_httpd.c main.c
 OBJS := start.o $(SRCS_C:.c=.o)
 OBJS_G7615 := start.g7615.o $(SRCS_C:.c=.g7615.o)
 OBJS_133 := start.133.o $(SRCS_C:.c=.133.o)
+OBJS_D840L := start.d840l.o $(SRCS_C:.c=.d840l.o)
 
-all: bootweb.uImage bootweb-g7615.uImage bootweb-133.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
+all: bootweb.uImage bootweb-g7615.uImage bootweb-133.uImage bootweb-d840l.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
 
 %.o: %.c hw.h webui.h
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -38,6 +39,12 @@ start.g7615.o: start.S
 	$(CC) $(CFLAGS) -DSOC_ZX279133 -c $< -o $@
 
 start.133.o: start.S
+	$(CC) $(CFLAGS) -c $< -o $@
+
+%.d840l.o: %.c hw.h webui.h eth_zx279133_hw.h
+	$(CC) $(CFLAGS) -DSOC_ZX279133 -DSOC_D840L -c $< -o $@
+
+start.d840l.o: start.S
 	$(CC) $(CFLAGS) -c $< -o $@
 
 bootweb.elf: $(OBJS) bootweb.ld
@@ -67,6 +74,15 @@ bootweb-133.bin: bootweb-133.elf
 bootweb-133.uImage: bootweb-133.bin mkimage_standalone.py
 	python3 mkimage_standalone.py bootweb-133.bin $@ 0x8f000000 "ZX133 BootWeb"
 
+bootweb-d840l.elf: $(OBJS_D840L) bootweb.ld
+	$(CC) $(CFLAGS) $(OBJS_D840L) $(LDFLAGS) -o $@
+
+bootweb-d840l.bin: bootweb-d840l.elf
+	$(OBJCOPY) -O binary $< $@
+
+bootweb-d840l.uImage: bootweb-d840l.bin mkimage_standalone.py
+	python3 mkimage_standalone.py bootweb-d840l.bin $@ 0x8f000000 "SK-D840L BootWeb"
+
 ctl/zx_bootweb_ctl: ctl/zx_bootweb_ctl.c
 	$(LINUX_CC) -Os -s -static -Wall -Wextra -Werror $< -o $@
 
@@ -74,6 +90,6 @@ ctl/zx_bootweb_ctl_ponwrt: ctl/zx_bootweb_ctl.c
 	$(LINUX_CC) -DPONWRT_FIRMWARE -Os -s -static -Wall -Wextra -Werror $< -o $@
 
 clean:
-	rm -f *.o *.elf *.bin bootweb.uImage bootweb-g7615.uImage bootweb-133.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
+	rm -f *.o *.elf *.bin bootweb.uImage bootweb-g7615.uImage bootweb-133.uImage bootweb-d840l.uImage ctl/zx_bootweb_ctl ctl/zx_bootweb_ctl_ponwrt
 
 .PHONY: all clean

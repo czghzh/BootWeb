@@ -42,7 +42,8 @@ BootWeb/
 ├── Makefile                    # 顶层一键构建与打包入口
 ├── docs/
 │   ├── bootweb-ui.jpg          # BootWeb 网页恢复台实拍截图
-│   └── windows-flasher-ui.png  # Windows 一键刷机工具界面截图
+│   ├── windows-flasher-ui.png  # Windows 一键刷机工具界面截图
+│   └── sk-d840l.md             # Skyworth SK-D840L 适配与硬件说明
 ├── bootweb/                    # AArch64 裸机恢复控制台与控制工具源码
 │   ├── start.S                 # 入口上下文保存、栈切换、BSS 清零、Cache/Timer 汇编原语
 │   ├── bootweb.ld              # 链接脚本（加载/运行基址 0x8f000000）
@@ -179,6 +180,20 @@ python3 bootweb/install_from_telnet.py --host 192.168.1.1
 
 ---
 
+### SK-D840L（ZX279133 + RTL8221B 2.5G LAN1）特别说明
+
+- **适用布局**：仅支持已刷入 ZWRT 的 6 分区布局（`u-boot` 2 MiB @`0x0`、`kernel` 22 MiB @`0x200000`、`others` 1 MiB @`0x1800000`、`wlan` 4 MiB @`0x1900000`、`parameter tags` 3 MiB @`0x1d00000`、`ubi` 224 MiB @`0x2000000`）；不使用原厂 14 分区 OEM 布局，也不使用 Windows/macOS 原厂一键刷机工具。
+- **镜像与槽位**：编译产物为 `bootweb-d840l.uImage`（加载/入口 `0x8f000000`，约 65~75 KiB），写入 `others+0xC0000`（物理块 198）；`others+0xE0000`（块 199）保存状态。镜像槽为单个 128 KiB NAND 块，网页更新限制 **≤ 128 KiB**。
+- **引导链**：原厂 U-Boot 环境变量位于 `u-boot+0x180000`（块 12），`bootcmd` 更新为：
+  `mw.l 0x8c000000 0; mtd read others 0x8e000000; bootm 0x8ec0000; setenv bootargs; bootm 0x8c000000#config-1; run bootcmd_orig`
+  正常启动时 BootWeb 将 `kernel` 分区原生 RAW FIT 读入 `0x8c000000` 后交由 U-Boot `bootm`；按 Reset 键（GPIO0.0，按住约 3 秒）或不含有效 FIT 时进入网页恢复台；`bootcmd_orig=zxboot` 作为兜底。
+- **刷机**：D840L 网页端直接上传 ZWRT `*-squashfs-sysupgrade.bin` 即可：BootWeb 从 tar 解析 FIT `kernel` 与 SquashFS `root`，构造 rootfs-only UBI 写入 `ubi` 分区，再将 RAW FIT 写入 `kernel` 分区（blocks 16..191，自动跳过坏块）；**不需要也不提供「重建 UBI」**。支持单独上传 FIT `.itb` 仅更新 kernel。
+- **网络**：LAN1 为 RTL8221B-VB-CG（MDIO1 `0x14f02000` PHY5，C45），由 BootWeb 裸机配置 MDIO1 时钟、Uni-SerDes 2500BASE-X profile、XPCS0 2500BASE-X quirk、XMAC0、RTL8221B C45 SerDes arm；LAN2~4 为 MDIO0 地址 11/12/13 的 1G PHY。
+- **备份与回退**：网页恢复台可备份下载 `mtd0~mtd5` 全部分区；刷入 ZWRT 后 22 MiB `kernel` 分区会覆盖原厂 `kernel1`（块 64 起 6 MiB），此时「引导进入原厂系统 / 卸载 BootWeb 并恢复原厂引导」会被安全校验拦截（D840L 不提供逐分区网页还原）。卸载仅在原厂 `kernel1` 仍有效时允许，会恢复原厂 `bootcmd=zxboot` 并擦除 `others` 块 198/199。
+- **安装**：已运行 ZWRT 且开启 Telnet 时可用 `python3 bootweb/install_from_telnet.py --host 192.168.1.1`（自动识别 D840L，备份 `mtd0~mtd4` 并安装）；或手动将 `bootweb-d840l.uImage` 与 `zx_bootweb_ctl` 传到设备执行 `/tmp/zx_bootweb_ctl install /tmp/bootweb-d840l.uImage`。安装后重启仍直接进入已安装固件，需要进入恢复台时通电时按住 Reset 键约 3 秒。
+
+---
+
 ## 从源码编译
 
 ### 编译依赖（Ubuntu / Debian 示例）
@@ -201,6 +216,7 @@ make dist
 - `dist/bootweb.uImage` —— `ZX279131`（F7610 / F7610U / F4610U / F7610M0）BootWeb 裸机镜像（可用于网页自升级或命令行更新）
 - `dist/bootweb-g7615.uImage` —— `ZX279132`（G7615 移动版 / 电信版 / HX5-FM1Pro）专用 BootWeb 裸机镜像
 - `dist/bootweb-133.uImage` —— `ZX279133`（G7615AV5 / G7611V2 / G7715V5）专用 BootWeb 裸机镜像
+- `dist/bootweb-d840l.uImage` —— `ZX279133`（Skyworth SK-D840L）专用 BootWeb 裸机镜像
 - `dist/BootWeb-Windows刷机工具.zip` —— Windows 一键刷机工具完整发布包（已内嵌三平台镜像并自动识别机型）
 - `dist/BootWeb-macOS刷机工具.zip` —— macOS 一键刷机工具完整发布包（含 `BootWeb刷机工具.app` 与 `macos-flasher-cli`）
 - `dist/zx_bootweb_ctl` —— 设备端管理工具（静态链接，同时兼容原厂内核与 OpenWrt）

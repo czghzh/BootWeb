@@ -288,7 +288,7 @@ int bsnprintf(char *buf, size_t sz, const char *fmt, ...)
 #define GPIO_OUT_SET(b)		(GPIO_BASE + ((b) * 0x40U) + 0x18U)
 #define GPIO_OUT_CLR(b)		(GPIO_BASE + ((b) * 0x40U) + 0x1cU)
 
-#ifdef SOC_ZX279133
+#if defined(SOC_ZX279133) && !defined(SOC_D840L)
 static uint16_t g_sr_shadow = 0xffffU;
 
 static void sr_gpio_flush(void)
@@ -317,10 +317,29 @@ static void gpio_set_dir_in(uint32_t pin)
 
 void gpio_init(void)
 {
+#if !defined(SOC_D840L)
 	size_t i;
+#endif
 
 #if defined(SOC_ZX279133)
 	mmio_w32(TOPCRM_BASE + 0x38U, mmio_r32(TOPCRM_BASE + 0x38U) | (3U << 15));
+#if defined(SOC_D840L)
+	/* SK-D840L: keep stock PinMux, only switch gpio0.0 (Reset key) pad to GPIO.
+	 * p0-14 in PINMUX1_BASE+0x00: field [30:29] = 1. */
+	mmio_w32(PINMUX1_BASE + 0x00U,
+		 (mmio_r32(PINMUX1_BASE + 0x00U) & ~0x60000000U) | 0x20000000U);
+	gpio_set_dir_in(GPIO_BTN_RESET);	/* gpio0.0 */
+	gpio_set_dir_in(GPIO_BTN_WLAN);		/* gpio1.7 */
+	gpio_set_output(GPIO_LED_POWER, 1);	/* off (active-low) */
+	gpio_set_output(GPIO_LED_PON, 1);
+	gpio_set_output(GPIO_LED_FAULT, 1);	/* LOS */
+	gpio_set_output(GPIO_LED_WAN, 1);
+	gpio_set_output(GPIO_LED_LAN2, 1);
+	gpio_set_output(GPIO_LED_LAN3, 1);
+	gpio_set_output(GPIO_LED_LAN4, 1);
+	gpio_set_output(GPIO_LED_USB, 1);
+	return;
+#else
 	if (hw_is_g7611v2()) {
 		static const uint32_t pinmux1_g7611v2[6] = {
 			0x3e00c8e3U, 0x012db018U, 0x00fdd7efU,
@@ -364,6 +383,7 @@ void gpio_init(void)
 			gpio_set_dir_in(btns[i]);
 		return;
 	}
+#endif /* SOC_D840L */
 #elif defined(SOC_ZX279132)
 	/* Ensure PinMux1 GPIO/RGMII/MDIO pads match G7615/HX5-FM1Pro hardware before touching GPIOs */
 	static const uint32_t pinmux1_init[6] = {
@@ -398,7 +418,7 @@ int gpio_get(uint32_t pin)
 
 int recovery_button_pressed(void)
 {
-#if defined(SOC_ZX279133)
+#if defined(SOC_ZX279133) && !defined(SOC_D840L)
 	if (hw_is_g7611v2()) {
 		if (gpio_get(GPIO_G7611V2_BTN_RESET) == 0)
 			return (int)GPIO_G7611V2_BTN_RESET;
@@ -432,6 +452,13 @@ void gpio_set_output(uint32_t pin, int high)
 void led_set(uint32_t pin, int on)
 {
 #ifdef SOC_ZX279133
+#if defined(SOC_D840L)
+	/* All D840L LEDs are direct active-low GPIOs. */
+	if (pin == GPIO_LED_FAULT)
+		pin = GPIO_LED_FAULT; /* gpio0.9 LOS */
+	gpio_set_output(pin, on ? 0 : 1);
+	return;
+#else
 	if (hw_is_g7611v2()) {
 		uint32_t mapped = pin;
 		if (pin == GPIO_LED_FAULT || pin == GPIO_LED_LOS)
@@ -471,7 +498,8 @@ void led_set(uint32_t pin, int on)
 		gpio_set_output(GPIO_LED_POWER, on ? 0 : 1);
 		return;
 	}
-#endif
+#endif /* SOC_D840L */
+#endif /* SOC_ZX279133 */
 	/* LEDs are active-low */
 	gpio_set_output(pin, on ? 0 : 1);
 }
@@ -750,6 +778,11 @@ static int is_writable_block(uint32_t block)
 		return 0;
 	if (block >= MTD1_ENV_START_BLK && block < MTD1_ENV_START_BLK + MTD1_ENV_NR_BLKS)
 		return 1;
+#if defined(SOC_D840L)
+	/* D840L: RAW FIT kernel partition (blocks 16..191, 22 MiB) */
+	if (block >= MTD8_K2_START_BLK && block < MTD8_K2_START_BLK + MTD8_K2_NR_BLKS)
+		return 1;
+#endif
 	if (block >= MTD6_MW_START_BLK && block < MTD6_MW_START_BLK + MTD6_MW_NR_BLKS)
 		return 1;
 	if (block >= UBI_PART_START_BLK && block < UBI_PART_START_BLK + UBI_PART_NR_BLKS)
@@ -936,7 +969,7 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 	return 0;
 }
 
-#if defined(SOC_ZX279133) || defined(SOC_ZX279132)
+#if (defined(SOC_ZX279133) && !defined(SOC_D840L)) || defined(SOC_ZX279132)
 static int buf_contains_str(const void *hay, size_t hay_len, const char *needle)
 {
 	const uint8_t *h = (const uint8_t *)hay;
@@ -954,6 +987,34 @@ static int buf_contains_str(const void *hay, size_t hay_len, const char *needle)
 #endif
 
 #if defined(SOC_ZX279133)
+#if defined(SOC_D840L)
+static const struct mtd_info_entry g_mtd_table_d840l[6] = {
+	{ "u-boot",         0x0000000U, 0x0200000U }, /* 2 MiB */
+	{ "parameter_tags", 0x1d00000U, 0x0300000U }, /* 3 MiB */
+	{ "kernel",         0x0200000U, 0x1600000U }, /* 22 MiB RAW FIT */
+	{ "others",         0x1800000U, 0x0100000U }, /* 1 MiB (BootWeb slot @ +0xC0000) */
+	{ "wlan",           0x1900000U, 0x0400000U }, /* 4 MiB */
+	{ "ubi",            0x2000000U, 0xe000000U }, /* 224 MiB */
+};
+
+int hw_is_f7610m0(void) { return 0; }
+int hw_is_hx5_fm1pro(void) { return 0; }
+int hw_is_g7615_ct(void) { return 0; }
+int hw_is_g7611v2(void) { return 0; }
+int hw_is_g7715v5(void) { return 0; }
+
+const char *hw_get_model_name(void)
+{
+	return "Skyworth SK-D840L (512MB)";
+}
+
+const struct mtd_info_entry *get_mtd_table(uint32_t *count)
+{
+	if (count)
+		*count = 6U;
+	return g_mtd_table_d840l;
+}
+#else /* !SOC_D840L */
 static const struct mtd_info_entry g_mtd_table_g7615av5[11] = {
 	{ "u-boot",         0x0000000U, 0x0300000U },
 	{ "others",         0x0300000U, 0x0200000U },
@@ -1108,6 +1169,7 @@ const struct mtd_info_entry *get_mtd_table(uint32_t *count)
 		*count = 11U;
 	return g_mtd_table_g7615av5;
 }
+#endif /* SOC_D840L */
 #elif defined(SOC_ZX279132)
 static const struct mtd_info_entry g_mtd_table_g7615[11] = {
 	{ "u-boot",         0x0000000U, 0x0300000U },

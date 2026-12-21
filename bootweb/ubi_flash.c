@@ -40,6 +40,34 @@ static int find_state_block(uint32_t *blk_out)
 	return -1;
 }
 
+#if defined(SOC_D840L)
+/* D840L stores the ZWRT kernel as a RAW FIT image in the 22 MiB 'kernel' partition. */
+static int d840l_verify_kernel_fit_header(uint32_t *kernel_bytes_out)
+{
+	static uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t b, total_sz;
+
+	if (kernel_bytes_out)
+		*kernel_bytes_out = 0;
+	for (b = 0; b < MTD8_K2_NR_BLKS; b++) {
+		uint32_t blk = MTD8_K2_START_BLK + b;
+		if (nand_block_is_bad(blk))
+			continue;
+		if (nand_read_page(blk, 0, pg) != 0)
+			return -1;
+		if (be32_r(pg) != FDT_MAGIC)
+			return -1;
+		total_sz = be32_r(pg + 4);
+		if (total_sz < 64 || total_sz > MTD8_K2_NR_BLKS * NAND_BLOCK_SIZE)
+			return -1;
+		if (kernel_bytes_out)
+			*kernel_bytes_out = total_sz;
+		return 0;
+	}
+	return -1;
+}
+#endif
+
 int zxbw_load_state(struct zxbw_state *st)
 {
 	static uint8_t pg[NAND_PAGE_SIZE];
@@ -82,7 +110,10 @@ int zxbw_save_state(const struct zxbw_state *st_in)
 	bw_memcpy(&st, st_in, sizeof(st));
 	st.magic = ZXBW_STATE_MAGIC;
 	st.version = ZXBW_STATE_VERSION;
-#if defined(SOC_ZX279133)
+#if defined(SOC_D840L)
+	if ((st.reserved0 & ZXBW_BOARD_MASK) == 0U)
+		st.reserved0 |= ZXBW_BOARD_D840L;
+#elif defined(SOC_ZX279133)
 	if ((st.reserved0 & ZXBW_BOARD_MASK) == 0U)
 		st.reserved0 |= hw_is_g7715v5() ? ZXBW_BOARD_G7715V5 :
 				(hw_is_g7611v2() ? ZXBW_BOARD_G7611V2 : ZXBW_BOARD_G7615AV5);
@@ -250,7 +281,9 @@ void zxbw_get_identity(uint8_t mac[6], char sn[32])
 		if (ptag_sn[0]) {
 			bw_strlcpy(sn, ptag_sn, 32);
 		} else {
-#if defined(SOC_ZX279133)
+#if defined(SOC_D840L)
+			bw_strlcpy(sn, "SK-D840L", 32);
+#elif defined(SOC_ZX279133)
 			bw_strlcpy(sn, hw_is_g7715v5() ? "G7715V5" :
 				       (hw_is_g7611v2() ? "G7611V2" : "G7615AV5"), 32);
 #elif defined(SOC_ZX279132)
@@ -495,6 +528,30 @@ static int verify_kernel_fit_header(uint32_t *kernel_bytes_out)
 void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 		    uint32_t *kernel_bytes, uint32_t *avg_ec)
 {
+#if defined(SOC_D840L)
+	uint32_t i, bad = 0, kbytes = 0;
+	int f_ok;
+
+	/* D840L uses raw FIT kernel + rootfs-only UBI, so there is no UBI kernel volume.
+	 * Report ubi_ready=1 (flash flow must not require a UBI rebuild) and detect
+	 * firmware presence from the RAW kernel FIT header. */
+	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+		if (is_part_block_bad(i))
+			bad++;
+	}
+	f_ok = (d840l_verify_kernel_fit_header(&kbytes) == 0) ? 1 : 0;
+	if (ubi_ready)
+		*ubi_ready = 1;
+	if (fw_ok)
+		*fw_ok = f_ok;
+	if (bad_cnt)
+		*bad_cnt = bad;
+	if (kernel_bytes)
+		*kernel_bytes = f_ok ? kbytes : 0U;
+	if (avg_ec)
+		*avg_ec = 1U;
+	return;
+#endif
 	if (!s_ubi_cache.valid) {
 		static uint8_t pg[NAND_PAGE_SIZE];
 		static uint32_t ec_seq[UBI_PART_MAX_BLKS];
@@ -917,6 +974,57 @@ int mtd8_load_fit_to_ram(uintptr_t dst_addr, uint32_t *out_size)
 	uint32_t k_vol = 0, k_lebs = 0, need_lebs, lnum;
 	uint32_t total_sz = 0, copied = 0;
 
+#if defined(SOC_D840L)
+	/* D840L: RAW FIT in 'kernel' partition (blocks 16..191), sequential pages
+	 * skipping bad blocks, exactly like U-Boot 'mtd read kernel'. */
+	{
+		uint32_t b, first = 0xffffffffU;
+		for (b = 0; b < MTD8_K2_NR_BLKS; b++) {
+			uint32_t blk = MTD8_K2_START_BLK + b;
+			if (nand_block_is_bad(blk))
+				continue;
+			first = blk;
+			break;
+		}
+		if (first == 0xffffffffU || nand_read_page(first, 0, dst) != 0) {
+			bprintf("[BootWeb] No valid RAW kernel found\n");
+			return -1;
+		}
+		if (be32_r(dst) != FDT_MAGIC) {
+			bprintf("[BootWeb] Invalid RAW FIT magic: 0x%08x\n", be32_r(dst));
+			return -1;
+		}
+		total_sz = be32_r(dst + 4);
+		if (total_sz < 64 || total_sz > MTD8_K2_NR_BLKS * NAND_BLOCK_SIZE) {
+			bprintf("[BootWeb] Invalid RAW FIT size: %u\n", total_sz);
+			return -1;
+		}
+		for (b = 0; b < MTD8_K2_NR_BLKS && copied < total_sz; b++) {
+			uint32_t blk = MTD8_K2_START_BLK + b;
+			uint32_t p;
+			if (nand_block_is_bad(blk))
+				continue;
+			for (p = 0; p < NAND_PAGES_PER_BLK && copied < total_sz; p++) {
+				uint32_t take = total_sz - copied;
+				if (take > NAND_PAGE_SIZE)
+					take = NAND_PAGE_SIZE;
+				if (nand_read_page(blk, p, dst + copied) != 0)
+					return -1;
+				copied += take;
+			}
+		}
+		if (copied < total_sz) {
+			bprintf("[BootWeb] Truncated RAW kernel (%u < %u)\n", copied, total_sz);
+			return -1;
+		}
+		dcache_clean_range(dst, (total_sz + 4095U) & ~4095U);
+		if (out_size)
+			*out_size = total_sz;
+		bprintf("[BootWeb] Loaded RAW FIT kernel (%u bytes)\n", total_sz);
+		return 0;
+	}
+#endif
+
 	if (scan_ubi_kernel_fast(&k_vol, &k_lebs) != 0) {
 		bprintf("[BootWeb] No valid UBI kernel found\n");
 		return -1;
@@ -1177,10 +1285,237 @@ static int is_page_all_ff(const uint8_t *pg)
 	return 1;
 }
 
+#if defined(SOC_D840L)
+/* D840L firmware layout: RAW FIT kernel + rootfs-only UBI.
+ * Ported from libubigen-compatible builder used on SK-D840L:
+ * two layout PEBs (vtbl: static rootfs + dynamic rootfs_data), followed by
+ * static rootfs PEBs; rootfs_data PEBs are left empty for fstools overlay. */
+#define D840L_UBI_STATIC		2U
+#define D840L_UBI_COMPAT_REJECT		5U
+#define D840L_UBI_RESERVE_PEBS		42U
+
+static void d840l_be64_w(void *p, uint64_t v)
+{
+	be32_w(p, (uint32_t)(v >> 32));
+	be32_w((uint8_t *)p + 4, (uint32_t)v);
+}
+
+static void d840l_ubi_ec(uint8_t *p, uint32_t image_seq)
+{
+	bw_memset(p, 0, 64);
+	be32_w(p + 0, UBI_EC_MAGIC);
+	p[4] = 1;
+	d840l_be64_w(p + 8, 1);
+	be32_w(p + 16, NAND_PAGE_SIZE);
+	be32_w(p + 20, 2U * NAND_PAGE_SIZE);
+	be32_w(p + 24, image_seq);
+	be32_w(p + 60, crc32_ubi_raw(0xffffffffU, p, 60));
+}
+
+static void d840l_ubi_vid(uint8_t *p, uint32_t vol_id, uint32_t lnum,
+			  uint8_t vol_type, uint32_t data_size,
+			  uint32_t used_ebs, uint32_t data_crc, uint8_t compat)
+{
+	bw_memset(p, 0, 64);
+	be32_w(p + 0, UBI_VID_MAGIC);
+	p[4] = 1;
+	p[5] = vol_type;
+	p[6] = 0;
+	p[7] = compat;
+	be32_w(p + 8, vol_id);
+	be32_w(p + 12, lnum);
+	be32_w(p + 16, 0);
+	be32_w(p + 20, data_size);
+	be32_w(p + 24, used_ebs);
+	be32_w(p + 28, 0);
+	be32_w(p + 32, data_crc);
+	d840l_be64_w(p + 40, 0);
+	be32_w(p + 60, crc32_ubi_raw(0xffffffffU, p, 60));
+}
+
+static void d840l_ubi_vtbl_rec(uint8_t *r, uint32_t reserved_pebs,
+			       uint8_t type, const char *name, uint8_t flags)
+{
+	uint32_t n = 0, i;
+	bw_memset(r, 0, UBI_VTBL_REC_SZ);
+	be32_w(r + 0, reserved_pebs);
+	be32_w(r + 4, 1);
+	be32_w(r + 8, 0);
+	r[12] = type;
+	r[13] = 0;
+	while (name[n] && n < 127U)
+		n++;
+	r[14] = (uint8_t)(n >> 8);
+	r[15] = (uint8_t)n;
+	for (i = 0; i < n; i++)
+		r[16 + i] = (uint8_t)name[i];
+	r[144] = flags;
+	be32_w(r + 168, crc32_ubi_raw(0xffffffffU, r, 168));
+}
+
+static void d840l_ubi_peb(uint8_t *p, uint32_t image_seq, uint8_t vol_type,
+			  uint32_t vol_id, uint32_t lnum, uint32_t data_size,
+			  uint32_t used_ebs, uint32_t data_crc, uint8_t compat,
+			  const uint8_t *data, size_t length)
+{
+	bw_memset(p, 0xff, NAND_BLOCK_SIZE);
+	d840l_ubi_ec(p, image_seq);
+	d840l_ubi_vid(p + NAND_PAGE_SIZE, vol_id, lnum, vol_type, data_size,
+		      used_ebs, data_crc, compat);
+	if (data && length) {
+		if (length > UBI_LEB_SIZE)
+			length = UBI_LEB_SIZE;
+		bw_memcpy(p + 2U * NAND_PAGE_SIZE, data, length);
+	}
+}
+
+static int d840l_parse_sysupgrade(const uint8_t *tar, size_t tar_len,
+				  const uint8_t **kern_out, size_t *kern_len_out,
+				  const uint8_t **root_out, size_t *root_len_out,
+				  char *msg_buf, size_t msg_sz)
+{
+	const uint8_t *kern_ptr = NULL, *root_ptr = NULL;
+	size_t kern_len = 0, root_len = 0, pos = 0;
+
+	while (pos + 512 <= tar_len) {
+		const uint8_t *hdr = tar + pos;
+		uint64_t fsz = 0;
+		size_t adv;
+		uint32_t i;
+		int all_zero = 1;
+
+		for (i = 0; i < 512; i++) {
+			if (hdr[i] != 0) {
+				all_zero = 0;
+				break;
+			}
+		}
+		if (all_zero)
+			break;
+		if (bw_memcmp(hdr + 257, "ustar", 5) != 0) {
+			bsnprintf(msg_buf, msg_sz, "sysupgrade 固件格式无效");
+			return -1;
+		}
+		parse_octal(hdr + 124, 12, &fsz);
+		pos += 512;
+		if (fsz > tar_len - pos) {
+			bsnprintf(msg_buf, msg_sz, "sysupgrade 固件包不完整");
+			return -1;
+		}
+		if (hdr[156] == '0' || hdr[156] == '\0') {
+			char name[104];
+			bw_memcpy(name, hdr, 100);
+			name[100] = '\0';
+			if (tar_ends_with(name, "/kernel")) {
+				kern_ptr = tar + pos;
+				kern_len = (size_t)fsz;
+			} else if (tar_ends_with(name, "/root")) {
+				root_ptr = tar + pos;
+				root_len = (size_t)fsz;
+			}
+		}
+		adv = ((size_t)fsz + 511U) & ~511U;
+		pos += adv;
+	}
+
+	if (!kern_ptr || !root_ptr || kern_len < 64 || root_len < 4096) {
+		bsnprintf(msg_buf, msg_sz, "固件包缺少 kernel 或 root 内容");
+		return -1;
+	}
+	if (be32_r(kern_ptr) != FDT_MAGIC || bw_memcmp(root_ptr, "hsqs", 4) != 0) {
+		bsnprintf(msg_buf, msg_sz, "内核 FIT 或 SquashFS 头部无效");
+		return -1;
+	}
+	{
+		uint32_t fit_sz = be32_r(kern_ptr + 4);
+		if (fit_sz < 64U || fit_sz > kern_len ||
+		    fit_sz > MTD8_K2_NR_BLKS * NAND_BLOCK_SIZE) {
+			bsnprintf(msg_buf, msg_sz, "内核 FIT 大小异常 (%u)", fit_sz);
+			return -1;
+		}
+		kern_len = fit_sz;
+	}
+	*kern_out = kern_ptr;
+	*kern_len_out = kern_len;
+	*root_out = root_ptr;
+	*root_len_out = root_len;
+	return 0;
+}
+
+static int d840l_build_root_ubi(const uint8_t *root, size_t root_len,
+				uint8_t *out_ubi, size_t *out_len,
+				char *msg_buf, size_t msg_sz)
+{
+	static uint8_t vtbl[UBI_VTBL_RECS * UBI_VTBL_REC_SZ];
+	uint32_t root_pebs, data_pebs, i, peb_idx = 0;
+	uint32_t image_seq;
+	size_t need;
+
+	root_pebs = (uint32_t)((root_len + UBI_LEB_SIZE - 1U) / UBI_LEB_SIZE);
+	if (root_pebs > UBI_PART_NR_BLKS - 2U - D840L_UBI_RESERVE_PEBS - 1U) {
+		bsnprintf(msg_buf, msg_sz, "rootfs 超出 UBI 分区容量");
+		return -1;
+	}
+	data_pebs = UBI_PART_NR_BLKS - 2U - root_pebs - D840L_UBI_RESERVE_PEBS;
+	if (!data_pebs) {
+		bsnprintf(msg_buf, msg_sz, "rootfs_data 无可用空间");
+		return -1;
+	}
+	need = (size_t)(2U + root_pebs) * NAND_BLOCK_SIZE;
+	if (need > SYNTH_UBI_MAX_SIZE) {
+		bsnprintf(msg_buf, msg_sz, "合成 UBI 体积超出内存缓存限制");
+		return -1;
+	}
+	image_seq = crc32_ubi_raw(0xffffffffU, root, root_len);
+	if (!image_seq)
+		image_seq = 1;
+
+	bw_memset(vtbl, 0, sizeof(vtbl));
+	for (i = 0; i < UBI_VTBL_RECS; i++)
+		be32_w(vtbl + i * UBI_VTBL_REC_SZ + 168,
+		       crc32_ubi_raw(0xffffffffU, vtbl + i * UBI_VTBL_REC_SZ, 168));
+	d840l_ubi_vtbl_rec(vtbl + 0 * UBI_VTBL_REC_SZ, root_pebs,
+			   D840L_UBI_STATIC, "rootfs", 0);
+	d840l_ubi_vtbl_rec(vtbl + 1 * UBI_VTBL_REC_SZ, data_pebs,
+			   UBI_VID_DYNAMIC, "rootfs_data", 0);
+
+	for (i = 0; i < 2U; i++) {
+		uint8_t *peb = out_ubi + (size_t)peb_idx * NAND_BLOCK_SIZE;
+		d840l_ubi_peb(peb, image_seq, UBI_VID_DYNAMIC, UBI_LAYOUT_VOL_ID,
+			      i, 0, 0, 0, D840L_UBI_COMPAT_REJECT,
+			      vtbl, sizeof(vtbl));
+		peb_idx++;
+	}
+	for (i = 0; i < root_pebs; i++) {
+		uint8_t *peb = out_ubi + (size_t)peb_idx * NAND_BLOCK_SIZE;
+		size_t off = (size_t)i * UBI_LEB_SIZE;
+		size_t chunk = root_len - off;
+		if (chunk > UBI_LEB_SIZE)
+			chunk = UBI_LEB_SIZE;
+		d840l_ubi_peb(peb, image_seq, D840L_UBI_STATIC, 0U, i,
+			      (uint32_t)chunk, root_pebs,
+			      crc32_ubi_raw(0xffffffffU, root + off, chunk),
+			      0, root + off, chunk);
+		peb_idx++;
+	}
+	*out_len = need;
+	bprintf("[BootWeb] Built D840L rootfs UBI: root=%uB (%u PEBs), data=%u PEBs, total=%u PEBs\n",
+		(unsigned)root_len, root_pebs, data_pebs, 2U + root_pebs);
+	return 0;
+}
+#endif /* SOC_D840L */
+
 int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
 {
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t i, good = 0, formatted = 0;
+
+#if defined(SOC_D840L)
+	/* D840L does not use a firmware UBI rebuild step: sysupgrade flashing
+	 * synthesizes rootfs-only UBI directly and writes the RAW FIT kernel. */
+	bsnprintf(msg_buf, msg_sz, "D840L 无需单独重建 UBI，直接上传 sysupgrade 固件刷入即可");
+	return 0;
+#endif
 
 	bprintf("[BootWeb] Rebuilding unified UBI (%u blocks)...\n", UBI_PART_NR_BLKS);
 
@@ -1371,6 +1706,12 @@ int mtd8_flash_image(const uint8_t *img, size_t img_len, char *msg_buf, size_t m
 {
 	int ubi_ready = 0;
 
+#if defined(SOC_D840L)
+	extern int d840l_flash_image(const uint8_t *img, size_t img_len,
+				     char *msg_buf, size_t msg_sz);
+	return d840l_flash_image(img, img_len, msg_buf, msg_sz);
+#endif
+
 	ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
 	if (!ubi_ready) {
 		bsnprintf(msg_buf, msg_sz, "首次刷机请先点击「重建 UBI」，完成后再上传固件刷机");
@@ -1457,12 +1798,21 @@ int bootweb_self_update(const uint8_t *img, size_t img_len, char *msg_buf, size_
 	if (validate_bootweb_uimage(img, img_len, &ih_size, msg_buf, msg_sz) != 0)
 		return -1;
 
-	/* Use only first half of mtd6 (blocks 44..47); blocks 48..51 store zxbw_state */
+#if defined(SOC_D840L)
+	/* D840L: only block 198 (others+0xC0000) is the image slot; block 199 stores zxbw_state */
+	{
+		uint32_t blk = MTD6_MW_START_BLK;
+		if (!nand_block_is_bad(blk))
+			good_blks[good_cnt++] = blk;
+	}
+#else
+	/* Use only first half of mtd6; the second half stores zxbw_state */
 	for (b = 0; b < 4U; b++) {
 		uint32_t blk = MTD6_MW_START_BLK + b;
 		if (!nand_block_is_bad(blk))
 			good_blks[good_cnt++] = blk;
 	}
+#endif
 
 	need_blks = ((uint32_t)img_len + NAND_BLOCK_SIZE - 1U) / NAND_BLOCK_SIZE;
 	if (need_blks == 0 || need_blks > good_cnt) {
@@ -1535,6 +1885,16 @@ static uint8_t s_env_buf[NAND_BLOCK_SIZE];
 static uint8_t s_env_new[NAND_BLOCK_SIZE];
 
 #if defined(SOC_ZX279133)
+#if defined(SOC_D840L)
+static const char BOOTWEB_BOOTCMD_KV[] =
+	"bootcmd=mw.l 0x8c000000 0; mtd read others 0x8e000000; "
+	"bootm 0x8ec0000; setenv bootargs; bootm 0x8c000000#config-1; run bootcmd_orig";
+
+static const char *get_oem_bootcmd_fallback(void)
+{
+	return "zxboot";
+}
+#else
 static const char BOOTWEB_BOOTCMD_KV[] =
 	"bootcmd=mw.l 0x8c000000 0; nand read 0x8e000000 0x1100000 0x40000; "
 	"bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig";
@@ -1568,6 +1928,7 @@ static const char *get_oem_bootcmd_fallback(void)
 	return "setenv bootargs console=ttyAMA0,115200n8 patch=9ff70000 earlyprintk=pl011,0x10d0d000 "
 	       "swiotlb=128 vid=104 pcie_pme=nomsi root=/dev/mtdblock12 ro rootfstype=jffs2 mem=512M; zxboot";
 }
+#endif /* SOC_D840L */
 #elif defined(SOC_ZX279132)
 static const char G7615_BOOTWEB_BOOTCMD_KV[] =
 	"bootcmd=mw.l 0x8c000000 0; nand read 0x8e000000 0x1100000 0x40000; "
@@ -1882,6 +2243,13 @@ int uboot_env_ensure_order(void)
 				  bcmd_kv, bcmd_kv_len) != 0);
 	need_orig = (orig_idx < 0) || (ent_len[orig_idx] <= 13U);
 #ifdef SOC_ZX279133
+#if defined(SOC_D840L)
+	if (orig_val_len != 6U || bw_memcmp(orig_val, "zxboot", 6U) != 0) {
+		orig_val = get_oem_bootcmd_fallback();
+		orig_val_len = (uint32_t)bw_strlen(orig_val);
+		need_orig = 1;
+	}
+#else
 	if (!mem_contains(orig_val, orig_val_len, "setenv bootargs") ||
 	    mem_contains(orig_val, orig_val_len, "mtdblock13") ||
 	    (!hw_is_g7715v5() &&
@@ -1890,6 +2258,7 @@ int uboot_env_ensure_order(void)
 		orig_val_len = (uint32_t)bw_strlen(orig_val);
 		need_orig = 1;
 	}
+#endif
 	if (flags_idx < 0)
 		need_order = 1;
 	else
@@ -2018,6 +2387,68 @@ static int write_verified_good_blocks(uint32_t start_blk, uint32_t nr_blks,
 	return 0;
 }
 
+#if defined(SOC_D840L)
+int d840l_flash_image(const uint8_t *img, size_t img_len, char *msg_buf, size_t msg_sz)
+{
+	uint8_t *synth = (uint8_t *)SYNTH_UBI_ADDR;
+	size_t synth_len = 0;
+	const uint8_t *kern = NULL, *root = NULL;
+	size_t kern_len = 0, root_len = 0;
+
+	/* TAIL: sysupgrade tar: RAW FIT kernel + synthesized rootfs-only UBI */
+	if (img_len >= 1024 && bw_memcmp(img + 257, "ustar", 5) == 0) {
+		if (d840l_parse_sysupgrade(img, img_len, &kern, &kern_len,
+					   &root, &root_len, msg_buf, msg_sz) != 0)
+			return -1;
+		if (d840l_build_root_ubi(root, root_len, synth, &synth_len,
+					 msg_buf, msg_sz) != 0)
+			return -1;
+		bprintf("[BootWeb] D840L flash: writing rootfs UBI (%u bytes)...\n",
+			(unsigned)synth_len);
+		if (flash_raw_ubi_to_part(synth, synth_len, msg_buf, msg_sz) != 0)
+			return -1;
+		bprintf("[BootWeb] D840L flash: writing RAW FIT kernel (%u bytes)...\n",
+			(unsigned)kern_len);
+		if (write_verified_good_blocks(MTD8_K2_START_BLK, MTD8_K2_NR_BLKS,
+					       kern, (uint32_t)kern_len,
+					       "kernel", msg_buf, msg_sz) != 0)
+			return -1;
+		bsnprintf(msg_buf, msg_sz,
+			  "D840L sysupgrade 刷入并校验成功（kernel %u B + rootfs UBI %u PEBs），请重启设备",
+			  (unsigned)kern_len, (unsigned)(synth_len / NAND_BLOCK_SIZE));
+		return 0;
+	}
+
+	/* Standalone RAW FIT (.itb): update kernel partition only */
+	if (img_len >= 64 && be32_r(img) == FDT_MAGIC) {
+		uint32_t fit_sz = be32_r(img + 4);
+		if (fit_sz < 64U || fit_sz > img_len ||
+		    fit_sz > MTD8_K2_NR_BLKS * NAND_BLOCK_SIZE) {
+			bsnprintf(msg_buf, msg_sz, "FIT 内核大小异常 (%u)", fit_sz);
+			return -1;
+		}
+		if (write_verified_good_blocks(MTD8_K2_START_BLK, MTD8_K2_NR_BLKS,
+					       img, fit_sz, "kernel", msg_buf, msg_sz) != 0)
+			return -1;
+		bsnprintf(msg_buf, msg_sz,
+			  "已写入 RAW FIT kernel（%u 字节），rootfs/UBI 未改动", fit_sz);
+		return 0;
+	}
+
+	/* Standalone raw UBI image */
+	if (img_len >= 512 && be32_r(img) == UBI_EC_MAGIC) {
+		if (flash_raw_ubi_to_part(img, img_len, msg_buf, msg_sz) != 0)
+			return -1;
+		bsnprintf(msg_buf, msg_sz, "UBI 镜像写入并校验成功，请重启设备");
+		return 0;
+	}
+
+	bsnprintf(msg_buf, msg_sz,
+		  "不支持的固件格式（请上传 ZWRT sysupgrade.bin、FIT .itb 或原始 UBI 镜像）");
+	return -1;
+}
+#endif
+
 static int uboot_env_restore_oem(char *msg_buf, size_t msg_sz)
 {
 	uint32_t env_blk = 0;
@@ -2097,7 +2528,11 @@ static int uboot_env_restore_oem(char *msg_buf, size_t msg_sz)
 		if ((len >= 7U && bw_strncmp(kv, ".flags=", 7) == 0) ||
 		    (len >= 8U && bw_strncmp(kv, "oemboot=", 8) == 0) ||
 #ifdef SOC_ZX279133
+#if defined(SOC_D840L)
+		    /* D840L: keep the stock OEM bootargs entry untouched */
+#else
 		    (len >= 9U && bw_strncmp(kv, "bootargs=", 9) == 0) ||
+#endif
 #else
 		    (len >= 10U && bw_strncmp(kv, "ethrotate=", 10) == 0) ||
 #endif
@@ -2108,12 +2543,17 @@ static int uboot_env_restore_oem(char *msg_buf, size_t msg_sz)
 			if (!wrote_bootcmd) {
 #ifdef SOC_ZX279133
 				static const char zxboot_val[] = "zxboot";
+#if defined(SOC_D840L)
+				if (env_append_pair(s_env_new, &dst_off, "bootcmd=", 8U,
+						    zxboot_val, (uint32_t)(sizeof(zxboot_val) - 1U)) != 0) {
+#else
 				uint32_t bargs_len = 0U;
 				const char *bargs_kv = get_oem_bootargs_kv(&bargs_len);
 				if (env_append_pair(s_env_new, &dst_off, "bootcmd=", 8U,
 						    zxboot_val, (uint32_t)(sizeof(zxboot_val) - 1U)) != 0 ||
 				    env_append_pair(s_env_new, &dst_off, NULL, 0,
 						    bargs_kv, bargs_len) != 0) {
+#endif
 #else
 				if (env_append_pair(s_env_new, &dst_off, "bootcmd=", 8U,
 						    orig_val, orig_val_len) != 0) {
@@ -2154,12 +2594,17 @@ static int uboot_env_restore_oem(char *msg_buf, size_t msg_sz)
 	if (!wrote_bootcmd) {
 #ifdef SOC_ZX279133
 		static const char zxboot_val[] = "zxboot";
+#if defined(SOC_D840L)
+		if (env_append_pair(s_env_new, &dst_off, "bootcmd=", 8U,
+				    zxboot_val, (uint32_t)(sizeof(zxboot_val) - 1U)) != 0) {
+#else
 		uint32_t bargs_len = 0U;
 		const char *bargs_kv = get_oem_bootargs_kv(&bargs_len);
 		if (env_append_pair(s_env_new, &dst_off, "bootcmd=", 8U,
 				    zxboot_val, (uint32_t)(sizeof(zxboot_val) - 1U)) != 0 ||
 		    env_append_pair(s_env_new, &dst_off, NULL, 0,
 				    bargs_kv, bargs_len) != 0) {
+#endif
 #else
 		if (env_append_pair(s_env_new, &dst_off, "bootcmd=", 8U,
 				    orig_val, orig_val_len) != 0) {

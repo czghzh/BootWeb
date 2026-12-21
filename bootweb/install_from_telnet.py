@@ -54,12 +54,30 @@ BACKUP_G7615_CT = [
 ]
 
 
+BACKUP_D840L = [
+    (0, "u-boot"),
+    (1, "parameter_tags"),
+    (2, "kernel"),
+    (3, "others"),
+    (4, "wlan"),
+]
+
+
 def detect_oem_layout(mtd_txt: str) -> tuple[str, list[tuple[int, str]]]:
     parts: dict[int, tuple[int, int, str]] = {}
     for line in mtd_txt.splitlines():
         m = re.match(r'^mtd(\d+):\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+"([^"]+)"', line.strip())
         if m:
             parts[int(m.group(1))] = (int(m.group(2), 16), int(m.group(3), 16), m.group(4))
+
+    # Skyworth SK-D840L (ZX279133, ZWRT 6-partition layout):
+    # mtd0 u-boot 2M | mtd1 parameter tags 3M | mtd2 kernel 22M |
+    # mtd3 others 1M | mtd4 wlan 4M | mtd5 ubi 224M
+    if (parts.get(0) == (0x00200000, 0x20000, "u-boot")
+            and parts.get(2) == (0x01600000, 0x20000, "kernel")
+            and parts.get(3) == (0x00100000, 0x20000, "others")
+            and parts.get(5) == (0x0e000000, 0x20000, "ubi")):
+        return "D840L", BACKUP_D840L
 
     if (parts.get(1) == (0x000e0000, 0x20000, "u-boot")
             and parts.get(6) == (0x00100000, 0x20000, "middleware")
@@ -363,7 +381,7 @@ def wait_ponwrt_up(host: str, timeout_s: float = 120.0) -> float:
 def main() -> int:
     here = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(here)
-    ap = argparse.ArgumentParser(description="Install BootWeb (and optional PonWrt UBI) on F7610U / F4610U / F7610M0 / G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 via OEM Telnet")
+    ap = argparse.ArgumentParser(description="Install BootWeb (and optional PonWrt UBI) on F7610U / F4610U / F7610M0 / G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 / SK-D840L via OEM Telnet")
     ap.add_argument("--host", default="192.168.1.1")
     ap.add_argument("--port", type=int, default=23)
     ap.add_argument("--user", default="root")
@@ -377,10 +395,11 @@ def main() -> int:
     bootweb_uimage = os.path.join(here, "bootweb.uImage")
     bootweb_g7615_uimage = os.path.join(here, "bootweb-g7615.uImage")
     bootweb_133_uimage = os.path.join(here, "bootweb-133.uImage")
+    bootweb_d840l_uimage = os.path.join(here, "bootweb-d840l.uImage")
     ctl_bin = os.path.join(here, "ctl", "zx_bootweb_ctl")
     zx_recv_bin = os.path.join(repo_root, "windows-flasher", "zx_recv")
 
-    for p in (bootweb_uimage, bootweb_g7615_uimage, bootweb_133_uimage, ctl_bin, zx_recv_bin):
+    for p in (bootweb_uimage, bootweb_g7615_uimage, bootweb_133_uimage, bootweb_d840l_uimage, ctl_bin, zx_recv_bin):
         if not os.path.isfile(p):
             print(f"ERROR: missing required file: {p}", file=sys.stderr)
             return 1
@@ -389,6 +408,7 @@ def main() -> int:
         "bootweb.uImage": open(bootweb_uimage, "rb").read(),
         "bootweb-g7615.uImage": open(bootweb_g7615_uimage, "rb").read(),
         "bootweb-133.uImage": open(bootweb_133_uimage, "rb").read(),
+        "bootweb-d840l.uImage": open(bootweb_d840l_uimage, "rb").read(),
     }
     ctl_data = open(ctl_bin, "rb").read()
     recv_data = open(zx_recv_bin, "rb").read()
@@ -420,7 +440,14 @@ def main() -> int:
                 f"{model} OEM mtd8 is smaller than unified UBI partition. "
                 "Please install BootWeb without --ubi, then use BootWeb Web UI ('重建 UBI') to flash PonWrt."
             )
-        if model in ("G7615AV5", "G7611V2"):
+        if model == "D840L":
+            bw_name = "bootweb-d840l.uImage"
+            if ubi_data is not None:
+                raise RuntimeError(
+                    "D840L does not use a standalone factory-UBI image. "
+                    "Install BootWeb without --ubi, then flash ZWRT sysupgrade.bin from the BootWeb Web UI."
+                )
+        elif model in ("G7615AV5", "G7611V2"):
             bw_name = "bootweb-133.uImage"
         elif model in ("G7615", "G7615-CT", "HX5-FM1Pro"):
             bw_name = "bootweb-g7615.uImage"
@@ -450,7 +477,11 @@ def main() -> int:
                 dst = os.path.join(args.backup_dir, f"mtd{idx}_{name}.bin")
                 blob = pull_mtd_partition(tn, args.host, idx, dst)
                 print(f"  [OK] mtd{idx} ({name}): {len(blob)} B, CRC32={zlib.crc32(blob)&0xFFFFFFFF:08x}")
-                if idx == 1:
+                if model == "D840L" and idx == 0:
+                    code_part = blob[:0x180000]
+                    if len(blob) != 0x200000 or code_part.count(0xFF) == len(code_part):
+                        raise RuntimeError("D840L mtd0 (u-boot) backup looks invalid/erased!")
+                elif idx == 1:
                     exp_sz = 0x300000 if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else 0xE0000
                     code_sz = 0x280000 if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else 0xA0000
                     code_part = blob[:code_sz]
@@ -472,8 +503,12 @@ def main() -> int:
         else:
             print("[4/6] Skipping mtd8 flash.")
 
-        env_off = "0x280000" if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else "0xA0000"
-        bw_part_lbl = "mtd8 (dbus)" if model == "G7615-CT" else "mtd6"
+        if model == "D840L":
+            env_off = "0x180000"
+            bw_part_lbl = "mtd3 (others+0xC0000)"
+        else:
+            env_off = "0x280000" if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else "0xA0000"
+            bw_part_lbl = "mtd8 (dbus)" if model == "G7615-CT" else "mtd6"
         print(f"[5/6] Installing BootWeb to {bw_part_lbl} and configuring mtd1+{env_off} env ...")
         rc, out = tn.exec_cmd(f"/tmp/zx_bootweb_ctl install /tmp/{bw_name}", timeout=30.0)
         if rc != 0:
@@ -504,7 +539,10 @@ def main() -> int:
             print("[6/6] Installation complete (--no-reboot set).")
             return 0
 
-        if ubi_data is not None:
+        if model == "D840L":
+            print("[6/6] D840L BootWeb installed. Rebooting will keep booting the installed ZWRT FIT kernel;")
+            print("      hold the Reset key for ~3s during boot if you want to enter the BootWeb Web recovery UI.")
+        elif ubi_data is not None:
             print("[6/6] Rebooting directly into PonWrt (expected ~55-65s) ...")
         else:
             print("[6/6] Rebooting into BootWeb recovery console (expected ~20-25s) ...")
@@ -512,6 +550,10 @@ def main() -> int:
         time.sleep(1.5)
     finally:
         tn.close()
+
+    if model == "D840L":
+        print("[DONE] D840L BootWeb installation finished (device is rebooting).")
+        return 0
 
     if ubi_data is not None:
         elapsed = wait_ponwrt_up(args.host, timeout_s=120.0)

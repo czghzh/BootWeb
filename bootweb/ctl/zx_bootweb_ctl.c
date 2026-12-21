@@ -53,12 +53,13 @@
 #define ZXBW_BOARD_G7611V2	0x60U
 #define ZXBW_BOARD_G7615_CT	0x70U
 #define ZXBW_BOARD_G7715V5	0x80U
+#define ZXBW_BOARD_D840L	0x90U
 
 #ifndef PONWRT_FIRMWARE
 static int is_zx279133_board(uint8_t flag)
 {
 	return flag == ZXBW_BOARD_G7615AV5 || flag == ZXBW_BOARD_G7611V2 ||
-	       flag == ZXBW_BOARD_G7715V5;
+	       flag == ZXBW_BOARD_G7715V5 || flag == ZXBW_BOARD_D840L;
 }
 #endif
 
@@ -67,6 +68,9 @@ struct board_cfg {
 	uint32_t    mtd1_size;
 	uint32_t    mtd1_env_off;
 	uint32_t    mtd6_size;
+	uint32_t    mtd6_img_off;
+	uint32_t    mtd6_state_off;
+	int         is_d840l;
 	const char *ih_name;
 	const char *bootcmd_val;
 	const char *oem_bootcmd_fallback;
@@ -323,6 +327,30 @@ static int detect_device_mtd(int *mtd1_idx, int *mtd6_idx, int *mtd8_idx,
 	int is_middle = 0;
 	int is_dbus = 0;
 
+	/* Skyworth SK-D840L (ZX279133, ZWRT 6-partition layout):
+	 * u-boot 2M | kernel 22M | others 1M | wlan 4M | parameter tags 3M | ubi 224M */
+	if (find_mtd_info("u-boot", &m1, &s1) == 0 && s1 == 0x200000U &&
+	    find_mtd_info("others", &m6, &s6) == 0 && s6 == 0x100000U &&
+	    find_mtd_info("kernel", &m8, &s8) == 0 && s8 == 0x1600000U) {
+		memset(cfg, 0, sizeof(*cfg));
+		cfg->board_flag = ZXBW_BOARD_D840L;
+		cfg->mtd1_size = 0x200000U;
+		cfg->mtd1_env_off = 0x180000U;
+		cfg->mtd6_size = 0x100000U;
+		cfg->mtd6_img_off = 0xC0000U;
+		cfg->mtd6_state_off = 0xE0000U;
+		cfg->is_d840l = 1;
+		cfg->ih_name = "SK-D840L BootWeb";
+		cfg->bootcmd_val =
+			"mw.l 0x8c000000 0; mtd read others 0x8e000000; "
+			"bootm 0x8ec0000; setenv bootargs; bootm 0x8c000000#config-1; run bootcmd_orig";
+		cfg->oem_bootcmd_fallback = "zxboot";
+		*mtd1_idx = m1;
+		*mtd6_idx = m6;
+		*mtd8_idx = m8;
+		return 0;
+	}
+
 	if (find_mtd_info("u-boot", &m1, &s1) != 0 ||
 	    (s1 != MTD1_SIZE_131 && s1 != MTD1_SIZE_132)) {
 		fprintf(stderr, "Error: valid 'u-boot' partition not found (sz=0x%x)\n", s1);
@@ -505,10 +533,16 @@ static int erase_block(int fd, uint32_t off)
 	return ioctl(fd, MEMERASE, &ei);
 }
 
-static int find_mtd6_state_offset(int fd, uint32_t mtd6_size, uint32_t *off_out)
+static int find_mtd6_state_offset(int fd, const struct board_cfg *cfg, uint32_t *off_out)
 {
-	for (int off = (int)(mtd6_size - MTD_BLOCK_SIZE);
-	     off >= (int)(mtd6_size / 2U); off -= (int)MTD_BLOCK_SIZE) {
+	if (cfg->is_d840l) {
+		if (is_bad_block(fd, cfg->mtd6_state_off))
+			return -1;
+		*off_out = cfg->mtd6_state_off;
+		return 0;
+	}
+	for (int off = (int)(cfg->mtd6_size - MTD_BLOCK_SIZE);
+	     off >= (int)(cfg->mtd6_size / 2U); off -= (int)MTD_BLOCK_SIZE) {
 		if (!is_bad_block(fd, (uint32_t)off)) {
 			*off_out = (uint32_t)off;
 			return 0;
@@ -517,7 +551,7 @@ static int find_mtd6_state_offset(int fd, uint32_t mtd6_size, uint32_t *off_out)
 	return -1;
 }
 
-static int load_state(int mtd6_idx, uint32_t mtd6_size, struct zxbw_state *st)
+static int load_state(int mtd6_idx, const struct board_cfg *cfg, struct zxbw_state *st)
 {
 	char dev[32];
 	uint8_t pg[MTD_PAGE_SIZE];
@@ -533,7 +567,7 @@ static int load_state(int mtd6_idx, uint32_t mtd6_size, struct zxbw_state *st)
 	fd = open(dev, O_RDONLY);
 	if (fd < 0)
 		return -1;
-	if (find_mtd6_state_offset(fd, mtd6_size, &off) != 0 ||
+	if (find_mtd6_state_offset(fd, cfg, &off) != 0 ||
 	    read_exact(fd, (off_t)off, pg, sizeof(pg)) != 0) {
 		close(fd);
 		return -1;
@@ -549,7 +583,7 @@ static int load_state(int mtd6_idx, uint32_t mtd6_size, struct zxbw_state *st)
 	return 0;
 }
 
-static int save_state(int mtd6_idx, uint32_t mtd6_size, const struct zxbw_state *st_in)
+static int save_state(int mtd6_idx, const struct board_cfg *cfg, const struct zxbw_state *st_in)
 {
 	char dev[32];
 	uint8_t pg[MTD_PAGE_SIZE], verify[MTD_PAGE_SIZE];
@@ -569,7 +603,7 @@ static int save_state(int mtd6_idx, uint32_t mtd6_size, const struct zxbw_state 
 		perror("open mtd6 rw");
 		return -1;
 	}
-	if (find_mtd6_state_offset(fd, mtd6_size, &off) != 0 ||
+	if (find_mtd6_state_offset(fd, cfg, &off) != 0 ||
 	    erase_block(fd, off) != 0 ||
 	    write_exact(fd, (off_t)off, pg, sizeof(pg)) != 0 ||
 	    read_exact(fd, (off_t)off, verify, sizeof(verify)) != 0 ||
@@ -697,14 +731,18 @@ static int check_bootweb_installed(int mtd6_idx, const struct board_cfg *cfg)
 	fd = open(dev, O_RDONLY);
 	if (fd < 0)
 		return 0;
-	for (uint32_t off = 0; off < cfg->mtd6_size / 2U; off += MTD_BLOCK_SIZE) {
-		if (is_bad_block(fd, off))
-			continue;
-		if (read_exact(fd, (off_t)off, hdr, sizeof(hdr)) == 0 &&
-		    be32_r(hdr) == 0x27051956U && be32_r(hdr + 16) == 0x8f000000U &&
-		    strncmp((const char *)(hdr + 32), cfg->ih_name, strlen(cfg->ih_name)) == 0)
-			ok = 1;
-		break;
+	{
+		uint32_t start = cfg->mtd6_img_off;
+		uint32_t end = cfg->is_d840l ? (start + MTD_BLOCK_SIZE) : (cfg->mtd6_size / 2U);
+		for (uint32_t off = start; off < end; off += MTD_BLOCK_SIZE) {
+			if (is_bad_block(fd, off))
+				continue;
+			if (read_exact(fd, (off_t)off, hdr, sizeof(hdr)) == 0 &&
+			    be32_r(hdr) == 0x27051956U && be32_r(hdr + 16) == 0x8f000000U &&
+			    strncmp((const char *)(hdr + 32), cfg->ih_name, strlen(cfg->ih_name)) == 0)
+				ok = 1;
+			break;
+		}
 	}
 	close(fd);
 	return ok;
@@ -722,7 +760,7 @@ static const char *mode_str(uint32_t m)
 static int cmd_status(int mtd6_idx, const struct board_cfg *cfg)
 {
 	struct zxbw_state st;
-	int st_ok = (load_state(mtd6_idx, cfg->mtd6_size, &st) == 0);
+	int st_ok = (load_state(mtd6_idx, cfg, &st) == 0);
 	int bw_ok = check_bootweb_installed(mtd6_idx, cfg);
 
 	printf("boot_mode: %s\n", st_ok ? mode_str(st.mode) : "owrt (default)");
@@ -746,7 +784,7 @@ static int cmd_mode(int mtd6_idx, const char *target, const struct board_cfg *cf
 		return 1;
 	}
 
-	load_state(mtd6_idx, cfg->mtd6_size, &st);
+	load_state(mtd6_idx, cfg, &st);
 #ifndef PONWRT_FIRMWARE
 	if (!st.mac_valid || !st.sn[0]) {
 		uint8_t mac[6];
@@ -764,7 +802,7 @@ static int cmd_mode(int mtd6_idx, const char *target, const struct board_cfg *cf
 	if ((st.reserved0 & ZXBW_BOARD_MASK) == 0U && cfg->board_flag != 0U)
 		st.reserved0 |= (cfg->board_flag & ZXBW_BOARD_MASK);
 	st.mode = new_mode;
-	if (save_state(mtd6_idx, cfg->mtd6_size, &st) != 0)
+	if (save_state(mtd6_idx, cfg, &st) != 0)
 		return 1;
 	printf("Next boot target set to '%s'.\n", target);
 	return 0;
@@ -901,14 +939,21 @@ static int write_bootweb_image(int mtd6_idx, const struct board_cfg *cfg,
 			       const char *img_path)
 {
 	struct stat st_file;
+	size_t max_img = cfg->is_d840l ? 0x20000U : 0x40000U;
 	if (stat(img_path, &st_file) != 0 || st_file.st_size < 128 ||
-	    st_file.st_size > 0x40000) {
-		fprintf(stderr, "Error: invalid bootweb uImage '%s'\n", img_path);
+	    (size_t)st_file.st_size > max_img) {
+		fprintf(stderr, "Error: invalid bootweb uImage '%s' (max %zu bytes)\n",
+			img_path, max_img);
 		return 1;
 	}
 
 	size_t padded_len = (((size_t)st_file.st_size + MTD_PAGE_SIZE - 1U) / MTD_PAGE_SIZE) *
 			    MTD_PAGE_SIZE;
+	if (cfg->is_d840l && padded_len > MTD_BLOCK_SIZE) {
+		fprintf(stderr, "Error: D840L BootWeb image slot is one 128 KiB block (need %zu)\n",
+			padded_len);
+		return 1;
+	}
 	uint8_t *img_buf = malloc(padded_len);
 	uint8_t *verify_buf = malloc(padded_len);
 	if (!img_buf || !verify_buf) {
@@ -958,8 +1003,10 @@ static int write_bootweb_image(int mtd6_idx, const struct board_cfg *cfg,
 	}
 
 	size_t left = padded_len, img_off = 0;
-	uint32_t cur_blk_off = 0;
-	while (left > 0 && cur_blk_off < cfg->mtd6_size / 2U) {
+	uint32_t cur_blk_off = cfg->mtd6_img_off;
+	uint32_t end_blk_off = cfg->is_d840l ?
+		(cfg->mtd6_img_off + MTD_BLOCK_SIZE) : (cfg->mtd6_size / 2U);
+	while (left > 0 && cur_blk_off < end_blk_off) {
 		if (is_bad_block(fd6, cur_blk_off)) {
 			cur_blk_off += MTD_BLOCK_SIZE;
 			continue;
@@ -1000,7 +1047,7 @@ static int cmd_update_bootweb(int mtd6_idx, const char *img_path,
 	if (write_bootweb_image(mtd6_idx, cfg, img_path) != 0)
 		return 1;
 
-	if (load_state(mtd6_idx, cfg->mtd6_size, &st) != 0) {
+	if (load_state(mtd6_idx, cfg, &st) != 0) {
 #ifndef PONWRT_FIRMWARE
 		uint8_t mac[6];
 		uint8_t mac_ok = 0;
@@ -1016,7 +1063,7 @@ static int cmd_update_bootweb(int mtd6_idx, const char *img_path,
 		if ((st.reserved0 & ZXBW_BOARD_MASK) == 0U && cfg->board_flag != 0U)
 			st.reserved0 |= (cfg->board_flag & ZXBW_BOARD_MASK);
 		st.mode = ZXBW_MODE_OWRT;
-		if (save_state(mtd6_idx, cfg->mtd6_size, &st) != 0)
+		if (save_state(mtd6_idx, cfg, &st) != 0)
 			return 1;
 		printf("[OK] Initialized ZXBW state in /dev/mtd%d (mode=owrt).\n", mtd6_idx);
 	} else {
@@ -1027,8 +1074,38 @@ static int cmd_update_bootweb(int mtd6_idx, const char *img_path,
 }
 
 #ifndef PONWRT_FIRMWARE
-static int verify_oem_kernel1_intact(void)
+static int verify_oem_kernel1_intact(const struct board_cfg *cfg)
 {
+	if (cfg->is_d840l) {
+		int mk = -1;
+		uint32_t sk = 0;
+		uint8_t pg[MTD_PAGE_SIZE];
+		char devk[32];
+		int fdk;
+
+		if (find_mtd_info("kernel", &mk, &sk) != 0 || sk < MTD_BLOCK_SIZE) {
+			fprintf(stderr, "Error: D840L 'kernel' partition not found\n");
+			return -1;
+		}
+		snprintf(devk, sizeof(devk), "/dev/mtd%d", mk);
+		fdk = open(devk, O_RDONLY);
+		if (fdk < 0 || read_exact(fdk, 0, pg, sizeof(pg)) != 0) {
+			fprintf(stderr, "Error: failed reading D840L kernel header from %s\n", devk);
+			if (fdk >= 0)
+				close(fdk);
+			return -1;
+		}
+		close(fdk);
+		if (be32_r(pg) != 0xd00dfeedU || be32_r(pg + 4) < 64U ||
+		    be32_r(pg + 4) > sk) {
+			fprintf(stderr, "Error: D840L kernel (%s) RAW FIT header invalid; refusing install.\n", devk);
+			return -1;
+		}
+		printf("[OK] Verified D840L kernel (%s) RAW FIT header intact (%u bytes).\n",
+		       devk, be32_r(pg + 4));
+		return 0;
+	}
+
 	FILE *fp = fopen("/proc/csp/versionstates", "r");
 	char line[256];
 	unsigned int v1 = 0;
@@ -1151,7 +1228,7 @@ static void unmount_mtd6_if_mounted(int mtd6_idx)
 static int cmd_install(int mtd1_idx, int mtd6_idx, const char *img_path,
 		       const struct board_cfg *cfg)
 {
-	if (verify_oem_kernel1_intact() != 0)
+	if (verify_oem_kernel1_intact(cfg) != 0)
 		return 1;
 
 	unmount_mtd6_if_mounted(mtd6_idx);
@@ -1203,7 +1280,7 @@ static int cmd_install(int mtd1_idx, int mtd6_idx, const char *img_path,
 
 	/* 3. Initialize ZXBW state in mtd6 tail block */
 	struct zxbw_state st;
-	load_state(mtd6_idx, cfg->mtd6_size, &st);
+	load_state(mtd6_idx, cfg, &st);
 	if (!st.mac_valid || !st.sn[0]) {
 		uint8_t mac[6];
 		uint8_t mac_ok = 0;
@@ -1219,7 +1296,7 @@ static int cmd_install(int mtd1_idx, int mtd6_idx, const char *img_path,
 	if ((st.reserved0 & ZXBW_BOARD_MASK) == 0U && cfg->board_flag != 0U)
 		st.reserved0 |= (cfg->board_flag & ZXBW_BOARD_MASK);
 	st.mode = ZXBW_MODE_BOOTWEB;
-	if (save_state(mtd6_idx, cfg->mtd6_size, &st) != 0) {
+	if (save_state(mtd6_idx, cfg, &st) != 0) {
 		close(fd1);
 		free(mtd1_buf);
 		free(mtd1_post);
