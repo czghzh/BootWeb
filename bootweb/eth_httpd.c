@@ -917,15 +917,18 @@ struct tcp_conn {
 	uint32_t resp_total_len;
 	int resp_active;
 	int pending_reboot;
+	int pending_ramboot;
 };
 
 static struct tcp_conn g_conns[TCP_SLOTS];
 static uint32_t g_iss_seed = 0x13572468U;
 static volatile int g_reboot_requested;
 static uint64_t g_reboot_at_ms;
+static volatile int g_ramboot_requested;
+static uint64_t g_ramboot_at_ms;
 
-/* 128 KiB cache for streaming MTD backups (supports all mtd0..mtd12) */
-#define MAX_MTD_PARTS		13U
+/* 128 KiB cache for streaming MTD backups (supports all mtd0..mtd15) */
+#define MAX_MTD_PARTS		16U
 static uint8_t g_bkp_blk_buf[NAND_BLOCK_SIZE];
 static int g_bkp_cached_mtd = -1;
 static uint32_t g_bkp_cached_lidx = 0xffffffffU;
@@ -1161,7 +1164,7 @@ static int ci_prefix(const char *s, const char *p)
 
 static void dispatch_http_request(struct tcp_conn *c)
 {
-	static char json_buf[1536];
+	static char json_buf[2048];
 	const char *req = (const char *)c->rx_hdr;
 	char method[8], path[96];
 	uint32_t i = 0, j = 0;
@@ -1288,6 +1291,27 @@ static void dispatch_http_request(struct tcp_conn *c)
 		bsnprintf(json_buf, sizeof(json_buf),
 			  "{\"ok\":%s,\"msg\":\"%s\"}",
 			  rc == 0 ? "true" : "false", msg);
+		start_http_resp(c, 200, "application/json", NULL,
+				(const uint8_t *)json_buf, (uint32_t)bw_strlen(json_buf), -1);
+		return;
+	}
+
+	if (bw_strcmp(method, "POST") == 0 && bw_strcmp(path, "/api/ramboot") == 0) {
+		const uint8_t *src = (const uint8_t *)UPLOAD_BUF_ADDR;
+		if (c->rx_content_len < 64U || c->rx_content_len > FIT_MAX_SIZE ||
+		    be32_r(src) != 0xd00dfeedU) {
+			bsnprintf(json_buf, sizeof(json_buf),
+				  "{\"ok\":false,\"msg\":\"无效的 FIT (uImage.itb) 内存启动镜像\"}");
+			start_http_resp(c, 200, "application/json", NULL,
+					(const uint8_t *)json_buf, (uint32_t)bw_strlen(json_buf), -1);
+			return;
+		}
+		bw_memcpy((void *)FIT_LOAD_ADDR, src, c->rx_content_len);
+		dcache_clean_range((void *)FIT_LOAD_ADDR, c->rx_content_len);
+		c->pending_ramboot = 1;
+		bsnprintf(json_buf, sizeof(json_buf),
+			  "{\"ok\":true,\"size\":%u,\"msg\":\"已加载 %u 字节 FIT 到内存 0x%08x，正在直接从内存启动（不写闪存）...\"}",
+			  c->rx_content_len, c->rx_content_len, (unsigned)FIT_LOAD_ADDR);
 		start_http_resp(c, 200, "application/json", NULL,
 				(const uint8_t *)json_buf, (uint32_t)bw_strlen(json_buf), -1);
 		return;
@@ -1420,6 +1444,8 @@ static void parse_http_headers(struct tcp_conn *c)
 				uint32_t max_upload = 0;
 				if (bw_strncmp((const char *)c->rx_hdr, "POST /api/flash ", 16) == 0)
 					max_upload = UPLOAD_MAX_SIZE;
+				else if (bw_strncmp((const char *)c->rx_hdr, "POST /api/ramboot ", 18) == 0)
+					max_upload = FIT_MAX_SIZE;
 				else if (bw_strncmp((const char *)c->rx_hdr, "POST /api/update_bootweb ", 25) == 0)
 					max_upload = BOOTWEB_MAX_UIMAGE_SIZE;
 				else if (bw_strncmp((const char *)c->rx_hdr, "POST /api/restore_mtd?mtd=", 26) == 0)
@@ -1552,6 +1578,10 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 					g_reboot_requested = 1;
 					g_reboot_at_ms = now + 150ULL;
 				}
+				if (c->pending_ramboot && !g_ramboot_requested) {
+					g_ramboot_requested = 1;
+					g_ramboot_at_ms = now + 150ULL;
+				}
 				c->state = TS_FREE;
 				return;
 			}
@@ -1609,6 +1639,10 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		if (c->pending_reboot && !g_reboot_requested) {
 			g_reboot_requested = 1;
 			g_reboot_at_ms = now + 150ULL;
+		}
+		if (c->pending_ramboot && !g_ramboot_requested) {
+			g_ramboot_requested = 1;
+			g_ramboot_at_ms = now + 150ULL;
 		}
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		if (c->state == TS_FIN_WAIT) {
@@ -1754,6 +1788,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	bw_memcpy(g_mac, mac, 6);
 	bw_memset(g_conns, 0, sizeof(g_conns));
 	g_reboot_requested = 0;
+	g_ramboot_requested = 0;
 	g_bkp_cached_mtd = -1;
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
@@ -1795,6 +1830,17 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 			last_led_ms = now;
 			led_on = !led_on;
 			led_set(GPIO_LED_FAULT, led_on);
+		}
+
+		if (g_ramboot_requested && now >= g_ramboot_at_ms) {
+#if defined(SOC_ZX279133) || defined(SOC_ZX279132)
+			nppt_w(0x04000U, 2U);
+			idm_w(0x040U, 0xffffffffU);
+#endif
+			bprintf("[BootWeb] Returning to U-Boot for RAM boot at 0x%08x...\n",
+				(unsigned)FIT_LOAD_ADDR);
+			soc_prepare_linux_boot();
+			return;
 		}
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)

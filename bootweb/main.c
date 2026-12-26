@@ -98,6 +98,7 @@ int bootweb_main(int argc, char *const argv[])
 		bprintf("[BootWeb] One-shot OEM boot flag detected -> clearing to OWRT and booting OEM\n");
 		st.mode = ZXBW_MODE_OWRT;
 		zxbw_save_state(&st);
+		soc_prepare_linux_boot();
 		return 0;
 	}
 
@@ -118,6 +119,7 @@ int bootweb_main(int argc, char *const argv[])
 				soc_reset();
 			}
 			bprintf("[BootWeb] No OpenWrt firmware & OEM kernel1 valid -> booting OEM\n");
+			soc_prepare_linux_boot();
 			return 0;
 		} else {
 			bprintf("[BootWeb] No valid OpenWrt firmware -> entering Web recovery\n");
@@ -128,5 +130,6 @@ int bootweb_main(int argc, char *const argv[])
 		}
 	}
 
+	soc_prepare_linux_boot();
 	return 0;
 }

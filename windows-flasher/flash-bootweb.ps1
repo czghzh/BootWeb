@@ -321,7 +321,7 @@ if ($Choice -eq "3") {
     }
     $null = $tn.Exec("/tmp/zx_bootweb_ctl bootweb && rm -f /tmp/zx_recv /tmp/zx_bootweb_ctl /upgtempfile/zx_recv", 8000)
     Write-Host "正在重启进入 BootWeb 网页恢复控制台（约 20~25 秒）..."
-    $tn.WriteLine("sync; reboot")
+    $tn.WriteLine("sync; ( reboot; sleep 2; reboot -f; /sbin/reboot -f ) >/dev/null 2>&1 &")
     Start-Sleep -Seconds 2
     $tn.Close()
     Wait-BootWebReady $HostIp
@@ -346,10 +346,11 @@ $isM0 = ($mtd.Output -match 'mtd1: 000e0000.*"u-boot"') -and ($mtd.Output -match
 $isG7615Av5 = ($mtd.Output -match 'mtd1: 00300000.*"u-boot"') -and ($mtd.Output -match 'mtd6: 00600000.*"middle"') -and ($mtd.Output -match 'mtd7: 03000000.*"kernel1"') -and ($mtd.Output -match 'mtd8: 03000000.*"kernel2"')
 $isG7615Ct = ($mtd.Output -match 'mtd1: 00300000.*"u-boot"') -and ($mtd.Output -match 'mtd8: 00200000.*"dbus"') -and ($mtd.Output -match 'mtd9: 03000000.*"kernel1"') -and ($mtd.Output -match 'mtd10: 03000000.*"kernel2"')
 $isG7615 = ($mtd.Output -match 'mtd1: 00300000.*"u-boot"') -and ($mtd.Output -match 'mtd6: 00600000.*"middle"') -and ($mtd.Output -match 'mtd7: 02800000.*"kernel1"') -and ($mtd.Output -match 'mtd8: 02800000.*"kernel2"')
-if (-not ($isU -or $isM0 -or $isG7615 -or $isG7615Ct -or $isG7615Av5)) {
-    $tn.Close(); throw "安全校验失败：/proc/mtd 与 F7610 / F7610U / F4610U / F7610M0 / G7615 / G7615-CT / HX5-FM1Pro / G7615AV5 / G7611V2 预期不符！`n$($mtd.Output)"
+$isFxm6000 = ($mtd.Output -match 'mtd0: 10000000.*"whole"') -and ($mtd.Output -match 'mtd1: 00200000.*"boot"') -and ($mtd.Output -match 'mtd3: 02000000.*"kernel0"') -and ($mtd.Output -match 'mtd6: 02000000.*"kernel1"') -and ($mtd.Output -match 'mtd14: 000a0000.*"GN25L95_datas"')
+if (-not ($isU -or $isM0 -or $isG7615 -or $isG7615Ct -or $isG7615Av5 -or $isFxm6000)) {
+    $tn.Close(); throw "安全校验失败：/proc/mtd 与 F7610 / F7610U / F4610U / F7610M0 / G7615 / G7615-CT / HX5-FM1Pro / G7615AV5 / G7611V2 / CMCC FXM6000 预期不符！`n$($mtd.Output)"
 }
-$bwName = if ($isG7615Av5) { "bootweb-133.uImage" } elseif ($isG7615 -or $isG7615Ct) { "bootweb-g7615.uImage" } else { "bootweb.uImage" }
+$bwName = if ($isG7615Av5 -or $isFxm6000) { "bootweb-133.uImage" } elseif ($isG7615 -or $isG7615Ct) { "bootweb-g7615.uImage" } else { "bootweb.uImage" }
 Write-Host "[1/3] 注入高速接收器 zx_recv..."
 $null = $tn.Exec("rm -f /tmp/zx_recv /upgtempfile/zx_recv && : > /tmp/zx_recv", 5000)
 for ($off = 0; $off -lt $RecvBytes.Length; $off += 96) {
@@ -381,7 +382,7 @@ $null = $tn.Exec("rm -f /tmp/zx_recv /tmp/bootweb.uImage /tmp/bootweb-g7615.uIma
 if ($st.Output -notmatch "boot_mode: bootweb" -or $st.Output -notmatch "bootweb: installed") { $tn.Close(); throw "zx_bootweb_ctl status 校验异常" }
 
 Write-Host "[3/3] 正在重启设备，约 20~25 秒后将自动进入 BootWeb 网页刷机台..."
-$tn.WriteLine("sync; reboot")
+$tn.WriteLine("sync; ( reboot; sleep 2; reboot -f; /sbin/reboot -f ) >/dev/null 2>&1 &")
 Start-Sleep -Seconds 2
 $tn.Close()
 

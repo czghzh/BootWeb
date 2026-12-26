@@ -6,19 +6,20 @@
 
 /*
  * Bare-metal IDM/BMU DDR memory map for ZX279133 U-Boot 2021.01:
- * U-Boot relocates itself & DTB into 0x9ee40000..0x9f76ffff, while its
- * EL3 uncached IDM DDR window (idm_ddr_base) spans 0x9f770000..0x9fbb8000.
- * Keep all BootWeb buffers & rings strictly inside 0x9f7a0000..0x9fb38000.
+ * 512 MiB boards (G7615AV5/G7611V2/G7715V5): idm_ddr_base = 0x9f770000..0x9fbb8000.
+ * 1 GiB boards   (G7716V6, vid=3):           idm_ddr_base = 0xbf770000..0xbfbb8000.
+ * g_idm_dma_off is set at the entry of zx_eth_hw_init() from get_uboot_sp().
  */
-#define ZX33_NORM_BUF_PA	0x9f7a0000UL	/* 512  * 0x900  = 0x120000 */
-#define ZX33_TX_BUF_PA		0x9f8c0000UL	/* 256  * 0x900  = 0x090000 */
-#define ZX33_JUMBO_BUF_PA	0x9f950000UL	/* 64   * 0x3f00 = 0x0fc000 */
-#define ZX33_BPPE0_PA		0x9fa50000UL	/* 4096 * 4      = 0x004000 */
-#define ZX33_BPPE1_PA		0x9fa54000UL	/* 4096 * 4      = 0x004000 */
-#define ZX33_TX_DESC_PA		0x9fa58000UL	/* 4 * 1024 * 32 = 0x020000 */
-#define ZX33_RX_DESC_PA		0x9fa78000UL	/* 24* 1024 * 32 = 0x0c0000 */
-#define ZX33_RING_BYTES		0x000e8000UL	/* 0x9fa50000 .. 0x9fb38000 */
-#define ZX33_BUF_END_PA		0x9fa50000UL
+static uintptr_t g_idm_dma_off;
+#define ZX33_NORM_BUF_PA	(0x9f7a0000UL + g_idm_dma_off)	/* 512  * 0x900  = 0x120000 */
+#define ZX33_TX_BUF_PA		(0x9f8c0000UL + g_idm_dma_off)	/* 256  * 0x900  = 0x090000 */
+#define ZX33_JUMBO_BUF_PA	(0x9f950000UL + g_idm_dma_off)	/* 64   * 0x3f00 = 0x0fc000 */
+#define ZX33_BPPE0_PA		(0x9fa50000UL + g_idm_dma_off)	/* 4096 * 4      = 0x004000 */
+#define ZX33_BPPE1_PA		(0x9fa54000UL + g_idm_dma_off)	/* 4096 * 4      = 0x004000 */
+#define ZX33_TX_DESC_PA		(0x9fa58000UL + g_idm_dma_off)	/* 4 * 1024 * 32 = 0x020000 */
+#define ZX33_RX_DESC_PA		(0x9fa78000UL + g_idm_dma_off)	/* 24* 1024 * 32 = 0x0c0000 */
+#define ZX33_RING_BYTES		0x000e8000UL	/* 0x000000 .. 0x0e8000 */
+#define ZX33_BUF_END_PA		(0x9fa50000UL + g_idm_dma_off)
 
 #define ZX33_NORM_CNT		512U
 #define ZX33_JUMBO_CNT		64U
@@ -96,48 +97,57 @@ static uint32_t g_bp0_prod;
 static uint32_t g_bp1_prod;
 static uint8_t g_rx_bounce[2048];
 
-/* ---------- MDIO0 (Clause-22 + MMD indirect) ---------- */
+/* ---------- MDIO0 / MDIO1 (Clause-22 + MMD indirect) ---------- */
+static inline uintptr_t mdio_bus_base(int addr)
+{
+	if ((hw_is_g7716v6() && addr == 1) || (hw_is_fxm6000() && addr == 5))
+		return MDIO1_BASE;
+	return MDIO_BASE;
+}
+
 static int mdio_read_reg(int addr, int reg)
 {
+	uintptr_t base = mdio_bus_base(addr);
 	uint32_t i, val;
 
-	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
-		 mmio_r32(MDIO_BASE + ZX33_MDIO_CMD) & ~0x4000U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_STAT, 0U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_C45REG, 0U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
+	mmio_w32(base + ZX33_MDIO_CMD,
+		 mmio_r32(base + ZX33_MDIO_CMD) & ~0x4000U);
+	mmio_w32(base + ZX33_MDIO_STAT, 0U);
+	mmio_w32(base + ZX33_MDIO_C45REG, 0U);
+	mmio_w32(base + ZX33_MDIO_CMD,
 		 0x5800U | (((uint32_t)addr & 0x1fU) << 5) | ((uint32_t)reg & 0x1fU));
 	for (i = 0; i < 4000U; i++) {
-		if (mmio_r32(MDIO_BASE + ZX33_MDIO_STAT) & 1U)
+		if (mmio_r32(base + ZX33_MDIO_STAT) & 1U)
 			break;
 		udelay(5);
 	}
-	val = mmio_r32(MDIO_BASE + ZX33_MDIO_RDATA) & 0xffffU;
-	mmio_w32(MDIO_BASE + ZX33_MDIO_STAT, 0U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
-		 mmio_r32(MDIO_BASE + ZX33_MDIO_CMD) & ~0x4000U);
+	val = mmio_r32(base + ZX33_MDIO_RDATA) & 0xffffU;
+	mmio_w32(base + ZX33_MDIO_STAT, 0U);
+	mmio_w32(base + ZX33_MDIO_CMD,
+		 mmio_r32(base + ZX33_MDIO_CMD) & ~0x4000U);
 	return (i < 4000U) ? (int)val : -1;
 }
 
 static int mdio_write_reg(int addr, int reg, uint16_t val)
 {
+	uintptr_t base = mdio_bus_base(addr);
 	uint32_t i;
 
-	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
-		 mmio_r32(MDIO_BASE + ZX33_MDIO_CMD) & ~0x4000U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_STAT, 0U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_C45REG, 0U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_WDATA, val);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
+	mmio_w32(base + ZX33_MDIO_CMD,
+		 mmio_r32(base + ZX33_MDIO_CMD) & ~0x4000U);
+	mmio_w32(base + ZX33_MDIO_STAT, 0U);
+	mmio_w32(base + ZX33_MDIO_C45REG, 0U);
+	mmio_w32(base + ZX33_MDIO_WDATA, val);
+	mmio_w32(base + ZX33_MDIO_CMD,
 		 0x5400U | (((uint32_t)addr & 0x1fU) << 5) | ((uint32_t)reg & 0x1fU));
 	for (i = 0; i < 4000U; i++) {
-		if (mmio_r32(MDIO_BASE + ZX33_MDIO_STAT) & 1U)
+		if (mmio_r32(base + ZX33_MDIO_STAT) & 1U)
 			break;
 		udelay(5);
 	}
-	mmio_w32(MDIO_BASE + ZX33_MDIO_STAT, 0U);
-	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
-		 mmio_r32(MDIO_BASE + ZX33_MDIO_CMD) & ~0x4000U);
+	mmio_w32(base + ZX33_MDIO_STAT, 0U);
+	mmio_w32(base + ZX33_MDIO_CMD,
+		 mmio_r32(base + ZX33_MDIO_CMD) & ~0x4000U);
 	return (i < 4000U) ? 0 : -1;
 }
 
@@ -546,6 +556,8 @@ static int chip201_init(void)
 		return -1;
 
 	g_has_chip201 = 1;
+	/* OEM board_table [182]: Chip_201 GPIO 0 = POWER_VCC3V3_CTRL (out, low=ON) */
+	(void)chip201_modify(0x000038U, 0U, (1U << 16) | 1U);
 	if (chip201_trunk_init() != 0)
 		return -1;
 
@@ -858,6 +870,57 @@ static void rtl8221b_serdes_setup(int addr, int arm_loopback)
 		mdio_write_mmd(addr, 30, 0x75b5U, (uint16_t)(((uint32_t)val & ~0x0007U) | 0x0008U));
 }
 
+static int ytphy_read_ext(int addr, uint16_t reg)
+{
+	if (mdio_write_reg(addr, 0x1e, reg) != 0)
+		return -1;
+	return mdio_read_reg(addr, 0x1f);
+}
+
+static int ytphy_write_ext(int addr, uint16_t reg, uint16_t val)
+{
+	if (mdio_write_reg(addr, 0x1e, reg) != 0)
+		return -1;
+	return mdio_write_reg(addr, 0x1f, val);
+}
+
+static int ytphy_modify_ext(int addr, uint16_t reg, uint16_t mask, uint16_t set)
+{
+	int val = ytphy_read_ext(addr, reg);
+
+	if (val < 0)
+		return val;
+	return ytphy_write_ext(addr, reg, (uint16_t)(((uint32_t)val & ~mask) | set));
+}
+
+static void yt8821_setup(int addr)
+{
+	int bmcr;
+
+	/* Disable broadcast PHY address 0 */
+	(void)ytphy_modify_ext(addr, 0xa005U, (1U << 6), 0U);
+	/* YT8821_CHIP_MODE_AUTO_BX2500_SGMII (bits [2:0] = 0) */
+	(void)ytphy_modify_ext(addr, 0xa001U, 0x0007U, 0x0000U);
+
+	/* FIBER space: enable SGMII in-band AN and VCO LDO (match OEM SGMII_AUTO_ON) */
+	(void)ytphy_write_ext(addr, 0xa000U, 0x0002U);
+	bmcr = mdio_read_reg(addr, 0x00);
+	if (bmcr >= 0 && !(bmcr & 0x1000))
+		(void)mdio_write_reg(addr, 0x00, (uint16_t)((uint32_t)bmcr | 0x1000U));
+	(void)ytphy_modify_ext(addr, 0x0023U, (1U << 8), (1U << 15));
+
+	/* UTP space: disable auto sleep, configure OEM RJ45 LEDs */
+	(void)ytphy_write_ext(addr, 0xa000U, 0x0000U);
+	(void)ytphy_modify_ext(addr, 0x0027U, (1U << 15), 0U);
+	(void)ytphy_write_ext(addr, 0xa00cU, 0x1e00U);
+	(void)ytphy_write_ext(addr, 0xa00bU, 0xe124U);
+
+	bmcr = mdio_read_reg(addr, 0x00);
+	if (bmcr >= 0 && (bmcr & 0x0800))
+		(void)mdio_write_reg(addr, 0x00,
+				     (uint16_t)(((uint32_t)bmcr & ~0x0800U) | 0x1200U));
+}
+
 static void phy_poll_lan1(void)
 {
 	int addr = g_phy_addr[0];
@@ -865,6 +928,41 @@ static void phy_poll_lan1(void)
 
 	if (!g_has_chip201)
 		return;
+
+	if (hw_is_fxm6000()) {
+		int ssr;
+
+		(void)ytphy_write_ext(addr, 0xa000U, 0x0000U);
+		ssr = mdio_read_reg(addr, 0x11);
+		if (ssr < 0 || (ssr & 0x0c00) != 0x0c00) {
+			if (g_phy_state[0] != -1) {
+				g_phy_state[0] = -1;
+				g_lan1_sds_mode = -1;
+				chip201_modify(CHIP201_XMAC_REG(3, 0x010), 0U, 1U);
+				chip201_modify(CHIP201_XMAC_REG(3, 0x000), 0U, 1U);
+			}
+			return;
+		}
+		dpx = (ssr & (1 << 13)) ? 1 : 0;
+		switch (ssr & 0xc200) {
+		case 0x0200: spd = 3; break; /* 2500M */
+		case 0x8000: spd = 2; break; /* 1000M */
+		case 0x4000: spd = 1; break; /* 100M */
+		case 0x0000: spd = 0; break; /* 10M */
+		default: spd = 2; break;
+		}
+		is_2p5g = (spd == 3) ? 1 : 0;
+		key = (is_2p5g << 8) | (spd << 4) | dpx;
+		if (key != g_phy_state[0]) {
+			chip201_xmac3_config(is_2p5g, spd, dpx, 1);
+			g_phy_state[0] = key;
+			g_lan1_sds_mode = is_2p5g;
+			bprintf("[BootWeb] LAN1 link up (%s %s)\n",
+				spd == 3 ? "2500M" : (spd == 2 ? "1000M" : (spd == 1 ? "100M" : "10M")),
+				dpx ? "full" : "half");
+		}
+		return;
+	}
 
 	mdio_read_reg(addr, 0x01);
 	bmsr = mdio_read_reg(addr, 0x01);
@@ -919,13 +1017,13 @@ static void phy_poll_lan1(void)
 
 static void phy_poll_once(void)
 {
-	int is_v2 = hw_is_g7611v2();
+	int is_gephy4 = hw_is_g7611v2();
 	int i;
 
-	if (!is_v2)
+	if (!is_gephy4)
 		phy_poll_lan1();
 
-	for (i = is_v2 ? 0 : 1; i < BW_NR_PORTS; i++) {
+	for (i = is_gephy4 ? 0 : 1; i < BW_NR_PORTS; i++) {
 		int p1e, st;
 
 		p1e = mdio_read_reg(g_phy_addr[i], 0x1e);
@@ -1009,13 +1107,23 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	static const uint32_t pon_pkt_types[4] = { 0x100U, 0x180U, 0x101U, 0x181U };
 	static const uint32_t cpu_pkt_types[4] = { 0x000U, 0x080U, 0x001U, 0x081U };
 	uint32_t i, q, v, grp;
-	uint8_t *bp0 = (uint8_t *)ZX33_BPPE0_PA;
-	uint8_t *bp1 = (uint8_t *)ZX33_BPPE1_PA;
+	uint8_t *bp0, *bp1;
 
-	/* Enable TopCRM / LSP1 / GEPHY clocks & MDIO0 / SSP0 */
+	/* Select U-Boot EL3 uncached IDM DDR base (1 GiB: +0x20000000) */
+	g_idm_dma_off = (get_uboot_sp() >= 0xa0000000UL) ? 0x20000000UL : 0UL;
+	bprintf("[BootWeb] IDM DMA base=0x%08x (uboot sp=0x%lx)\n",
+		(unsigned)ZX33_NORM_BUF_PA, (unsigned long)get_uboot_sp());
+	bp0 = (uint8_t *)ZX33_BPPE0_PA;
+	bp1 = (uint8_t *)ZX33_BPPE1_PA;
+
+	/* Enable TopCRM CCI/NPPT/PPS PLLs, muxes & gates (cold boot before U-Boot eth_init) */
+	reg_set_clr(TOPCRM_BASE + 0x04UL, 0x70U, 0U);
+	reg_set_clr(TOPCRM_BASE + 0x0cUL, 0x06700077U, 0x17700077U);
 	mmio_w32(TOPCRM_BASE + 0x44U, mmio_r32(TOPCRM_BASE + 0x44U) | 0x311U);
 	mmio_w32(TOPCRM_BASE + 0x48U, mmio_r32(TOPCRM_BASE + 0x48U) | 0x1fd7U);
+	reg_set_clr(TOPCRM_BASE + 0x70UL, (1U << 4) | (1U << 5), 0U);
 	mmio_w32(LSP1CRPM_BASE + 0x04U, 0x0001381bU);
+	mmio_w32(LSP1CRPM_BASE + 0x08U, 0x0001381bU);
 	mmio_w32(LSP1CRPM_BASE + 0x14U, 0x3010181bU);
 	udelay(100);
 
@@ -1031,6 +1139,14 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	mmio_w32(MDIO_BASE + ZX33_MDIO_CMD,
 		 (mmio_r32(MDIO_BASE + ZX33_MDIO_CMD) | 0x1000U) & ~0x2000U);
 	mmio_w32(MDIO_BASE + ZX33_MDIO_C45REG, 0U);
+
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_CMD,
+		 mmio_r32(MDIO1_BASE + ZX33_MDIO_CMD) & ~0xc000U);
+	(void)mmio_r32(MDIO1_BASE + ZX33_MDIO_STAT);
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_STAT, 0U);
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_CMD,
+		 (mmio_r32(MDIO1_BASE + ZX33_MDIO_CMD) | 0x1000U) & ~0x2000U);
+	mmio_w32(MDIO1_BASE + ZX33_MDIO_C45REG, 0U);
 
 	/* Stop SIPC TX/RX and mask IDM IRQs */
 	nppt_w(0x04000U, 2U);
@@ -1258,7 +1374,8 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 		g_phy_addr[0] = 10; g_phy_addr[1] = 11; g_phy_addr[2] = 12; g_phy_addr[3] = 13;
 	} else {
 		g_np_port[0] = 5; g_np_port[1] = 2; g_np_port[2] = 3; g_np_port[3] = 4;
-		g_phy_addr[0] = 1; g_phy_addr[1] = 11; g_phy_addr[2] = 12; g_phy_addr[3] = 13;
+		g_phy_addr[0] = hw_is_fxm6000() ? 5 : 1;
+		g_phy_addr[1] = 11; g_phy_addr[2] = 12; g_phy_addr[3] = 13;
 	}
 
 	g_has_chip201 = 0;
@@ -1282,32 +1399,43 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 		return;
 	}
 
-	/* G7615AV5: Init SMAC1..3 for 1G LAN2..4 */
+	/* Init SMAC1..3 for 1G LAN2..4 */
 	for (i = 1U; i < BW_NR_PORTS; i++) {
 		smac_init_port((int)i);
 		g_phy_state[i] = -1;
 	}
 	g_phy_state[0] = -1;
 
-	/* Hardware reset & init Chip_201 + RTL8221B (LAN1 2.5G) + internal GEPHYs */
-	gpio_set_output(GPIO_CHIP201_RST, 0);
-	gpio_set_output(GPIO_PHY_RST, 0);
-	mdelay(25);
-	gpio_set_output(GPIO_CHIP201_RST, 1);
-	gpio_set_output(GPIO_PHY_RST, 1);
-	mdelay(150);
+	/* Probe active Chip_201 first; only pulse reset if not responding */
+	if (chip201_init() != 0) {
+		uint32_t chip201_rst = hw_is_fxm6000() ? GPIO_FXM6000_CHIP201_RST :
+							 GPIO_CHIP201_RST;
+		gpio_set_output(chip201_rst, 0);
+		if (!hw_is_fxm6000())
+			gpio_set_output(GPIO_PHY_RST, 0);
+		mdelay(25);
+		gpio_set_output(chip201_rst, 1);
+		if (!hw_is_fxm6000())
+			gpio_set_output(GPIO_PHY_RST, 1);
+		mdelay(150);
+		(void)chip201_init();
+	}
 
-	if (chip201_init() == 0) {
-		rtl8221b_serdes_setup(g_phy_addr[0], 1);
-		mdio_write_mmd(g_phy_addr[0], 31, 0xd040U,
-			       (uint16_t)(((uint32_t)mdio_read_mmd(g_phy_addr[0], 31, 0xd040U) & ~(1U << 5)) | 1U));
-		mdio_write_mmd(g_phy_addr[0], 31, 0xd032U,
-			       (uint16_t)((uint32_t)mdio_read_mmd(g_phy_addr[0], 31, 0xd032U) | 0x00a7U));
-		{
-			int bmcr = mdio_read_reg(g_phy_addr[0], 0x00);
-			if (bmcr >= 0 && (bmcr & 0x0800))
-				mdio_write_reg(g_phy_addr[0], 0x00,
-					       (uint16_t)(((uint32_t)bmcr & ~0x0800U) | 0x1200U));
+	if (g_has_chip201) {
+		if (hw_is_fxm6000()) {
+			yt8821_setup(g_phy_addr[0]);
+		} else {
+			rtl8221b_serdes_setup(g_phy_addr[0], 1);
+			mdio_write_mmd(g_phy_addr[0], 31, 0xd040U,
+				       (uint16_t)(((uint32_t)mdio_read_mmd(g_phy_addr[0], 31, 0xd040U) & ~(1U << 5)) | 1U));
+			mdio_write_mmd(g_phy_addr[0], 31, 0xd032U,
+				       (uint16_t)((uint32_t)mdio_read_mmd(g_phy_addr[0], 31, 0xd032U) | 0x00a7U));
+			{
+				int bmcr = mdio_read_reg(g_phy_addr[0], 0x00);
+				if (bmcr >= 0 && (bmcr & 0x0800))
+					mdio_write_reg(g_phy_addr[0], 0x00,
+						       (uint16_t)(((uint32_t)bmcr & ~0x0800U) | 0x1200U));
+			}
 		}
 	}
 

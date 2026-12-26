@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Toolless BootWeb + PonWrt Telnet installer for F7610U / F4610U / F7610M0 / G7615 / HX5-FM1Pro / G7615AV5 / G7611V2.
+Toolless BootWeb + PonWrt Telnet installer for F7610U / F4610U / F7610M0 / G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 / G7715V5 / G7716V6.
 Connects to OEM Telnet (default 192.168.1.1:23), backs up critical OEM
 partitions, optionally flashes factory-ubi.bin (F7610U only), installs
 BootWeb into mtd6, and sets the protected U-Boot env in mtd1+0xA0000.
@@ -52,6 +52,15 @@ BACKUP_G7615_CT = [
     (5, "usercfg"),
     (8, "dbus"),
 ]
+BACKUP_FXM6000 = [
+    (1, "boot"),
+    (7, "others"),
+    (2, "parameter_tags"),
+    (8, "wlan"),
+    (5, "usercfg"),
+    (4, "middleware"),
+    (14, "GN25L95_datas"),
+]
 
 
 def detect_oem_layout(mtd_txt: str) -> tuple[str, list[tuple[int, str]]]:
@@ -83,6 +92,8 @@ def detect_oem_layout(mtd_txt: str) -> tuple[str, list[tuple[int, str]]]:
             and parts.get(6) == (0x00600000, 0x20000, "middle")
             and parts.get(7) == (0x03000000, 0x20000, "kernel1")
             and parts.get(8) == (0x03000000, 0x20000, "kernel2")):
+        if "G7716" in mtd_txt or "vid=3 " in mtd_txt or (parts.get(10) == (0x02400000, 0x20000, "osgi2")):
+            return "G7716V6", BACKUP_G7615
         if "G7611V2" in mtd_txt or "vid=81" in mtd_txt:
             return "G7611V2", BACKUP_G7615
         return "G7615AV5", BACKUP_G7615
@@ -100,6 +111,13 @@ def detect_oem_layout(mtd_txt: str) -> tuple[str, list[tuple[int, str]]]:
         if "HX5" in mtd_txt or "vid=155" in mtd_txt:
             return "HX5-FM1Pro", BACKUP_G7615
         return "G7615", BACKUP_G7615
+
+    if (parts.get(1) == (0x00200000, 0x20000, "boot")
+            and parts.get(0) == (0x10000000, 0x20000, "whole")
+            and parts.get(3) == (0x02000000, 0x20000, "kernel0")
+            and parts.get(6) == (0x02000000, 0x20000, "kernel1")
+            and parts.get(14) == (0x000a0000, 0x20000, "GN25L95_datas")):
+        return "CMCC FXM6000", BACKUP_FXM6000
 
     raise RuntimeError(f"Unexpected /proc/mtd layout:\n{mtd_txt}")
 
@@ -415,12 +433,12 @@ def main() -> int:
         if rc != 0:
             raise RuntimeError(f"Failed reading /proc/mtd:\n{mtd_txt}")
         model, backup_list = detect_oem_layout(mtd_txt)
-        if model in ("F7610M0", "G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") and ubi_data is not None:
+        if model in ("F7610M0", "G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2", "G7715V5", "G7716V6", "CMCC FXM6000") and ubi_data is not None:
             raise RuntimeError(
                 f"{model} OEM mtd8 is smaller than unified UBI partition. "
                 "Please install BootWeb without --ubi, then use BootWeb Web UI ('重建 UBI') to flash PonWrt."
             )
-        if model in ("G7615AV5", "G7611V2"):
+        if model in ("G7615AV5", "G7611V2", "G7715V5", "G7716V6", "CMCC FXM6000"):
             bw_name = "bootweb-133.uImage"
         elif model in ("G7615", "G7615-CT", "HX5-FM1Pro"):
             bw_name = "bootweb-g7615.uImage"
@@ -451,8 +469,12 @@ def main() -> int:
                 blob = pull_mtd_partition(tn, args.host, idx, dst)
                 print(f"  [OK] mtd{idx} ({name}): {len(blob)} B, CRC32={zlib.crc32(blob)&0xFFFFFFFF:08x}")
                 if idx == 1:
-                    exp_sz = 0x300000 if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else 0xE0000
-                    code_sz = 0x280000 if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else 0xA0000
+                    if model == "CMCC FXM6000":
+                        exp_sz, code_sz = 0x200000, 0x180000
+                    elif model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2", "G7715V5", "G7716V6"):
+                        exp_sz, code_sz = 0x300000, 0x280000
+                    else:
+                        exp_sz, code_sz = 0xE0000, 0xA0000
                     code_part = blob[:code_sz]
                     if len(blob) != exp_sz or code_part.count(0xFF) == len(code_part):
                         raise RuntimeError("mtd1 backup looks invalid/erased!")
@@ -472,8 +494,15 @@ def main() -> int:
         else:
             print("[4/6] Skipping mtd8 flash.")
 
-        env_off = "0x280000" if model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2") else "0xA0000"
-        bw_part_lbl = "mtd8 (dbus)" if model == "G7615-CT" else "mtd6"
+        if model == "CMCC FXM6000":
+            env_off = "0x180000"
+            bw_part_lbl = "mtd0+0xf600000 (tail)"
+        elif model in ("G7615", "G7615-CT", "HX5-FM1Pro", "G7615AV5", "G7611V2", "G7715V5", "G7716V6"):
+            env_off = "0x280000"
+            bw_part_lbl = "mtd8 (dbus)" if model == "G7615-CT" else "mtd6"
+        else:
+            env_off = "0xA0000"
+            bw_part_lbl = "mtd6"
         print(f"[5/6] Installing BootWeb to {bw_part_lbl} and configuring mtd1+{env_off} env ...")
         rc, out = tn.exec_cmd(f"/tmp/zx_bootweb_ctl install /tmp/{bw_name}", timeout=30.0)
         if rc != 0:
@@ -508,7 +537,7 @@ def main() -> int:
             print("[6/6] Rebooting directly into PonWrt (expected ~55-65s) ...")
         else:
             print("[6/6] Rebooting into BootWeb recovery console (expected ~20-25s) ...")
-        tn.write_raw("sync; reboot\n")
+        tn.write_raw("sync; ( reboot; sleep 2; reboot -f; /sbin/reboot -f ) >/dev/null 2>&1 &\n")
         time.sleep(1.5)
     finally:
         tn.close()

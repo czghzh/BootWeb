@@ -638,6 +638,12 @@ static int check_oem_mtd_table(const char *out, const char **detected_model,
 			  strstr(out, "mtd8: 00200000") != NULL && strstr(out, "\"dbus\"") != NULL &&
 			  strstr(out, "mtd9: 03000000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
 			  strstr(out, "mtd10: 03000000") != NULL && strstr(out, "\"kernel2\"") != NULL;
+	int is_g7716v6 = strstr(out, "mtd1: 00300000") != NULL && strstr(out, "\"u-boot\"") != NULL &&
+			 strstr(out, "mtd6: 00600000") != NULL && strstr(out, "\"middle\"") != NULL &&
+			 strstr(out, "mtd7: 03000000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
+			 strstr(out, "mtd8: 03000000") != NULL && strstr(out, "\"kernel2\"") != NULL &&
+			 (strstr(out, "G7716") != NULL || strstr(out, "vid=3 ") != NULL ||
+			  strstr(out, "mtd10: 02400000") != NULL);
 	int is_g7715v5 = strstr(out, "mtd1: 00300000") != NULL && strstr(out, "\"u-boot\"") != NULL &&
 			 strstr(out, "mtd6: 00600000") != NULL && strstr(out, "\"middle\"") != NULL &&
 			 strstr(out, "mtd7: 03000000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
@@ -652,12 +658,32 @@ static int check_oem_mtd_table(const char *out, const char **detected_model,
 		       strstr(out, "mtd6: 00600000") != NULL && strstr(out, "\"middle\"") != NULL &&
 		       strstr(out, "mtd7: 02800000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
 		       strstr(out, "mtd8: 02800000") != NULL && strstr(out, "\"kernel2\"") != NULL;
+	int is_fxm6000 = strstr(out, "mtd0: 10000000") != NULL && strstr(out, "\"whole\"") != NULL &&
+			 strstr(out, "mtd1: 00200000") != NULL && strstr(out, "\"boot\"") != NULL &&
+			 strstr(out, "mtd3: 02000000") != NULL && strstr(out, "\"kernel0\"") != NULL &&
+			 strstr(out, "mtd6: 02000000") != NULL && strstr(out, "\"kernel1\"") != NULL &&
+			 strstr(out, "mtd14: 000a0000") != NULL && strstr(out, "\"GN25L95_datas\"") != NULL;
+
+	if (is_fxm6000) {
+		if (detected_model)
+			*detected_model = "CMCC FXM6000";
+		if (bw_asset)
+			*bw_asset = "bootweb-133.uImage";
+		return 0;
+	}
 
 	if (is_g7615_ct) {
 		if (detected_model)
 			*detected_model = "G7615 CT";
 		if (bw_asset)
 			*bw_asset = "bootweb-g7615.uImage";
+		return 0;
+	}
+	if (is_g7716v6) {
+		if (detected_model)
+			*detected_model = "G7716V6";
+		if (bw_asset)
+			*bw_asset = "bootweb-133.uImage";
 		return 0;
 	}
 	if (is_g7715v5) {
@@ -772,7 +798,7 @@ int flasher_check_status(const struct flasher_config *cfg,
 	if (tn_exec(&tn, "uname -a; cat /proc/cmdline /proc/csp/boardtype /proc/capability/boardtype 2>/dev/null; cat /proc/mtd", 8000, out, sizeof(out), &rc, tn_exec_log_cb, (void *)cb) == 0) {
 		const char *model = NULL;
 		if (check_oem_mtd_table(out, &model, NULL) == 0) {
-			emit_log(cb, "原厂分区校验: 识别为 %s（u-boot / mtd6 / kernel1 / kernel2 正常）", model);
+			emit_log(cb, "原厂分区校验: 识别为 %s（分区表与引导链完整）", model);
 		} else {
 			/* 只打印前 300 字节，避免 HTML 页面污染日志 */
 			char head[320];
@@ -868,8 +894,8 @@ int flasher_install_bootweb(const struct flasher_config *cfg,
 		return 0;
 	}
 
-	emit_prog(cb, 65, "正在将 BootWeb 写入 mtd6 并配置 U-Boot 引导项...");
-	emit_log(cb, "正在将 BootWeb 安装到 mtd6 并配置 U-Boot 引导保护（切勿断电）...");
+	emit_prog(cb, 65, "正在将 BootWeb 写入设备并配置 U-Boot 引导项...");
+	emit_log(cb, "正在将 BootWeb 写入保留区域（FXM6000 为尾部未分配区 0x0f600000，其余为 mtd6）并配置 U-Boot 引导保护（切勿断电）...");
 	snprintf(cmd, sizeof(cmd),
 		 "chmod 755 /tmp/zx_bootweb_ctl && /tmp/zx_bootweb_ctl install /tmp/%s",
 		 bw_name);
@@ -896,7 +922,10 @@ int flasher_install_bootweb(const struct flasher_config *cfg,
 
 	emit_prog(cb, 75, "正在重启设备进入 BootWeb 网页恢复控制台...");
 	emit_log(cb, "[3/3] 正在重启设备，约 20~25 秒后将自动进入 BootWeb 网页刷机台...");
-	send_all(tn.s, (const uint8_t *)"sync; reboot\n", 13);
+	{
+		const char *rb_cmd = "sync; ( reboot; sleep 2; reboot -f; /sbin/reboot -f ) >/dev/null 2>&1 &\n";
+		send_all(tn.s, (const uint8_t *)rb_cmd, strlen(rb_cmd));
+	}
 	sleep_ms(1500);
 	tn_close(&tn);
 
@@ -950,7 +979,10 @@ int flasher_enter_bootweb(const struct flasher_config *cfg,
 	}
 
 	emit_log(cb, "已设置下次启动进入 BootWeb，正在重启（约需 20~25 秒）...");
-	send_all(tn.s, (const uint8_t *)"sync; reboot\n", 13);
+	{
+		const char *rb_cmd = "sync; ( reboot; sleep 2; reboot -f; /sbin/reboot -f ) >/dev/null 2>&1 &\n";
+		send_all(tn.s, (const uint8_t *)rb_cmd, strlen(rb_cmd));
+	}
 	sleep_ms(1500);
 	tn_close(&tn);
 

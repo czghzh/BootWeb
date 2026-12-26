@@ -27,7 +27,7 @@ int main(int argc, char **argv)
 	int rc = 1, state = 0;
 
 	if (argc < 2) {
-		fprintf(stderr, "Usage: %s <status|verify-upload|install|bootweb> [host] [port]\n", argv[0]);
+		fprintf(stderr, "Usage: %s <status|verify-upload|install|bootweb> [host] [port] [user] [pass]\n", argv[0]);
 		return 2;
 	}
 
@@ -36,8 +36,8 @@ int main(int argc, char **argv)
 	cfg.port = (argc >= 4) ? atoi(argv[3]) : 23;
 	if (cfg.port <= 0)
 		cfg.port = 23;
-	snprintf(cfg.user, sizeof(cfg.user), "root");
-	snprintf(cfg.pass, sizeof(cfg.pass), "Zte521");
+	snprintf(cfg.user, sizeof(cfg.user), "%s", (argc >= 5) ? argv[4] : "root");
+	snprintf(cfg.pass, sizeof(cfg.pass), "%s", (argc >= 6) ? argv[5] : "Zte521");
 
 	cb.ctx = NULL;
 	cb.log = cli_log;

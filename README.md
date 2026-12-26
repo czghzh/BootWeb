@@ -24,13 +24,13 @@
    - 不替换原厂 RSA 校验链中的引导主体，仅将 `50~75 KiB` 左右的裸机 `bootweb.uImage` / `bootweb-g7615.uImage` / `bootweb-133.uImage` 写入空闲 `middleware` / `middle` / `dbus` 分区，并在原厂 U-Boot 环境变量区配置引导指令与 `.flags=bootcmd:sr` 保护锁护栏。
    - 内核与闪存驱动内置物理块写保护白名单，严格禁止擦写引导主体、`others`、`parameter-tags`/`parameter_tags`（设备参数）、`wlan`（Wi-Fi 校准）、`usercfg`（原厂配置）与 `kernel1`（原厂主系统）。
 2. **开箱即用网页恢复台（`http://192.168.1.1/`）**：
-   - 裸机直接驱动 **`ZX279131` / `ZX279132`（含 G7615 2.5G + 3×1G LAN） / `ZX279133`（G7615AV5 2.5G + 3×1G LAN、G7611V2 4×1G LAN 与 G7715V5）** 交换机 / NP / PP DMA / MDIO（自动清除原厂 U-Boot 对 PHY 设置的掉电标志），网线插入任意 LAN 口即可连接。
+   - 裸机直接驱动 **`ZX279131` / `ZX279132`（含 G7615 2.5G + 3×1G LAN） / `ZX279133`（G7615AV5 2.5G + 3×1G LAN、G7611V2 4×1G LAN、G7715V5 与 G7716V6 2.5G + 3×1G LAN、CMCC FXM6000 4×1G LAN）** 交换机 / NP / PP DMA / MDIO（自动清除原厂 U-Boot 对 PHY 设置的掉电标志），网线插入任意 LAN 口即可连接。
    - 内置轻量 DHCP 服务（自动为电脑下发 `192.168.1.100/24`）及流式 HTTP / TCP 栈，支持浏览器直接上传大容量固件。
 3. **一键「重建 UBI」释放大空间 + 运行时设备树兼容**：
-   - 首次刷机前可在恢复台一键点击 **「重建 UBI」**，将原厂拆分的多段后端应用/数据分区整理为完整连续的大 UBI 分区（`ZX279131` 为 **201.5 MiB**，`G7615 移动版 / HX5-FM1Pro` 为 **193 MiB**，`G7615 电信版` 与 `ZX279133` `G7615AV5 / G7611V2 / G7715V5` 为 **185 MiB**）。
+   - 首次刷机前可在恢复台一键点击 **「重建 UBI」**，将原厂拆分的多段后端应用/数据分区整理为完整连续的大 UBI 分区（`ZX279131` 为 **201.5 MiB**，`G7615 移动版 / HX5-FM1Pro` 为 **193 MiB**，`G7615 电信版` 与 `ZX279133` `G7615AV5 / G7611V2 / G7715V5 / G7716V6` 为 **185 MiB**，`CMCC FXM6000` 为 **153.375 MiB**）。
    - 同时内置 **运行时 FIT-FDT 动态修补**：即使刷入按旧版分区表打包的固件，BootWeb 也会在加载进内存引导时自动修补设备树分区的长度与节点，并重算外层 FIT 哈希（CRC32 + SHA-1）。
 4. **网页自升级与全部分区单独备份**：
-   - 内置 **「更新 BootWeb」** 卡片：上传新版 `bootweb.uImage`（`G7615 移动版 / 电信版 / HX5-FM1Pro` 对应 `bootweb-g7615.uImage`，`G7615AV5 / G7611V2 / G7715V5` 对应 `bootweb-133.uImage`）时自动执行 8 项安全校验（体积范围、Legacy `uImage` 魔数、头/数据 CRC32、加载/入口地址 `0x8f000000`、ARM64 Standalone 类型与镜像标识），仅刷写恢复引导块并保留状态分区，支持一键重启直接体验新版。
+   - 内置 **「更新 BootWeb」** 卡片：上传新版 `bootweb.uImage`（`G7615 移动版 / 电信版 / HX5-FM1Pro` 对应 `bootweb-g7615.uImage`，`G7615AV5 / G7611V2 / G7715V5 / G7716V6` 对应 `bootweb-133.uImage`）时自动执行 8 项安全校验（体积范围、Legacy `uImage` 魔数、头/数据 CRC32、加载/入口地址 `0x8f000000`、ARM64 Standalone 类型与镜像标识），仅刷写恢复引导块并保留状态分区，支持一键重启直接体验新版。
    - 内置全部分区单独流式打包下载（含引导/校准分区与原厂系统/插件分区：`ZX279131` 为 `mtd0`~`mtd12`，`G7615 / HX5-FM1Pro / G7615AV5 / G7611V2 / G7715V5` 为 `mtd1`~`mtd11`；OEM 动态子分区 `mtd12/mtd13` `rootfs1/rootfs2` 隶属于 `kernel1/kernel2`），首次刷机及「重建 UBI」前可随时逐个下载保存本地备份。
 
 ---
@@ -51,7 +51,7 @@ BootWeb/
 │   ├── ubi_flash.c             # UBI 扫描/合成、重建 UBI、FIT-FDT 动态修补、BootWeb 自升级
 │   ├── eth_httpd.c             # PP/NP/Switch/MDIO 裸机网卡驱动 + ARP/ICMP/DHCP/TCP/HTTP 服务
 │   ├── eth_zx279132_hw.h       # ZX279132 (G7615 / HX5-FM1Pro) 交换机/MDIO/2.5G PHY 硬件初始化
-│   ├── eth_zx279133_hw.h       # ZX279133 (G7615AV5 / G7611V2 / G7715V5) NP/Chip_201/MDIO/GEPHY/2.5G PHY 硬件初始化
+│   ├── eth_zx279133_hw.h       # ZX279133 (G7615AV5 / G7611V2 / G7715V5 / G7716V6) NP/Chip_201/MDIO0+MDIO1/GEPHY/2.5G PHY 硬件初始化
 │   ├── webui.h                 # 恢复台单页 HTML/JS 界面
 │   ├── mkimage_standalone.py   # 生成带 64 字节 Legacy uImage 头的 bootweb*.uImage
 │   ├── install_from_telnet.py  # Linux 下通过原厂 Telnet 免拆安装与分区备份脚本
@@ -238,7 +238,7 @@ make dist
 | `kernel1` | 移动版/HX5: `0x01700000 .. 0x03F00000`<br>电信版: `0x01700000 .. 0x04700000` | 40 MiB / 48 MiB | **严格只读**，保留原厂主系统不触碰，支持网页备份下载 |
 | 统一 OpenWrt UBI 区 | 移动版/HX5: `0x03F00000 .. 0x10000000`<br>电信版: `0x04700000 .. 0x10000000` | 193 MiB / 185 MiB | 重建 UBI 前支持逐个下载 `kernel2` 及后端应用/数据分区备份；点击「重建 UBI」后整段管理为单一连续 UBI（自动跳过硬件坏块） |
 
-### 3. `ZX279133`（G7615AV5 / G7611V2 / G7715V5，256 MiB SPI-NAND）
+### 3. `ZX279133`（G7615AV5 / G7611V2 / G7715V5 / G7716V6 / CMCC FXM6000，256 MiB SPI-NAND）
 
 | 区域 / 分区 | 偏移范围 | 大小 | BootWeb 权限与用途 |
 | --- | --- | --- | --- |
@@ -248,6 +248,8 @@ make dist
 | `middle` (`mtd6`) | `0x01100000 .. 0x01700000` | 6 MiB | 存放 `bootweb-133.uImage` 与 `zxbw_state` 启动状态；卸载回原厂时自动清空 |
 | `kernel1` (`mtd7`) | `0x01700000 .. 0x04700000` | 48 MiB | **严格只读**，保留原厂主系统不触碰，支持网页备份下载 |
 | 统一 OpenWrt UBI 区 (`mtd8~mtd11`) | `0x04700000 .. 0x10000000` | 185 MiB | 重建 UBI 前支持逐个下载 `kernel2`/`osgi1`/`osgi2`/`plugin_data` 备份；点击「重建 UBI」后整段管理为单一连续 UBI（自动跳过硬件坏块） |
+
+> **CMCC FXM6000（`ZX279133S`，Soft VID `0x01080281`）**：原厂 `boot` 为 `0x00000000..0x00200000`（U-Boot 环境变量 `0x00180000..0x00200000`，512 KiB 零填充单副本），`middleware` 非空受保护；BootWeb 独立存放于尾部未分配区 **`0x0f600000..0x0f800000`（2 MiB）**，OpenWrt 统一 UBI 区为 **`0x05c00000..0x0f560000`（153.375 MiB）**，不触碰 `GN25L95_datas` 与尾部 BBT。
 
 ---
 

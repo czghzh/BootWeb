@@ -250,7 +250,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		append_log_w(L"支持型号如下：（更多机型添加中）");
 		append_log_w(L"ZX279131 : F7610 / F7610U / F4610U / F7610M0");
 		append_log_w(L"ZX279132 : G7615 (移动/电信) / HX5-FM1Pro");
-		append_log_w(L"ZX279133 : G7615AV5 / G7611V2 / G7715V5");
+		append_log_w(L"ZX279133 : G7615AV5 / G7611V2 / G7715V5 / G7716V6 / CMCC FXM6000");
 		return 0;
 
 	case WM_COMMAND:

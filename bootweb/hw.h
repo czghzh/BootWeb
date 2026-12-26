@@ -27,6 +27,7 @@
 #define PINMUX1_BASE		0x10e20000UL
 #define LSP1CRPM_BASE		0x14f00000UL
 #define MDIO_BASE		0x14f01000UL
+#define MDIO1_BASE		0x14f02000UL
 #define EFUSE_BASE		0x14f0d000UL
 #define PON_BASE		0x17000000UL
 #define PP_BASE			0x18000000UL
@@ -66,6 +67,37 @@
 #define GPIO_G7611V2_LED_LOS	27U	/* gpio1.11 (FAULT / LOS red LED) */
 #define GPIO_G7611V2_LED_WAN	28U	/* gpio1.12 */
 #define GPIO_G7611V2_LED_WLAN	29U	/* gpio1.13 */
+
+/* G7716V6 (ZX279133, vid=3) direct GPIOs (buttons/LEDs active-low) */
+#define GPIO_G7716V6_BTN_RESET	25U
+#define GPIO_G7716V6_BTN_LED	51U
+#define GPIO_G7716V6_BTN_WPS	55U
+#define GPIO_G7716V6_LED_LOS	0U
+#define GPIO_G7716V6_LED_WLAN	6U
+#define GPIO_G7716V6_LED_PHONE	22U
+#define GPIO_G7716V6_LED_NAS	23U
+#define GPIO_G7716V6_LED_POWER	26U
+#define GPIO_G7716V6_LED_FAULT	27U
+#define GPIO_G7716V6_LED_WAN	28U
+#define GPIO_G7716V6_LED_USB	47U
+#define GPIO_G7716V6_LED_PON	48U
+#define GPIO_G7716V6_LED_WPS	50U
+#define GPIO_G7716V6_LED_OLT	53U
+
+/* CMCC FXM6000 (ZX279133S, vid=0x01080281) direct GPIOs (buttons/LEDs active-low) */
+#define GPIO_FXM6000_BTN_RESET	0U	/* gpio0.0 */
+#define GPIO_FXM6000_BTN_WPS	23U	/* gpio1.7 */
+#define GPIO_FXM6000_BTN_LED	35U	/* gpio2.3 */
+#define GPIO_FXM6000_LED_WPS	16U	/* gpio1.0 */
+#define GPIO_FXM6000_LED_POWER	20U	/* gpio1.4 */
+#define GPIO_FXM6000_LED_PHONE	21U	/* gpio1.5 */
+#define GPIO_FXM6000_LED_OLT	27U	/* gpio1.11 */
+#define GPIO_FXM6000_LED_WAN	28U	/* gpio1.12 */
+#define GPIO_FXM6000_LED_LOS	34U	/* gpio2.2 (fault / red LED) */
+#define GPIO_FXM6000_LED_USB	38U	/* gpio2.6 */
+#define GPIO_FXM6000_LED_PON	63U	/* gpio3.15 */
+#define GPIO_FXM6000_LED_WLAN	65U	/* gpio4.1 */
+#define GPIO_FXM6000_CHIP201_RST 22U	/* gpio1.6 */
 
 #define SSP0_BASE		0x14f05000UL
 #define PPS_BASE		0x18000000UL
@@ -107,25 +139,27 @@
 #define BOOTWEB_IH_NAME_LEN	13U
 
 #define MTD1_UBOOT_START_BLK	0U
-#define MTD1_UBOOT_NR_BLKS	24U	/* 0x00000000..0x00300000 */
-#define MTD1_ENV_START_BLK	20U	/* 0x00280000 = u-boot + 0x280000 */
-#define MTD1_ENV_NR_BLKS	4U	/* block 20 + bad-block spares 21..23 */
+#define MTD1_UBOOT_NR_BLKS	(hw_is_fxm6000() ? 16U : 24U)	/* FXM6000: 0..2M, ZTE: 0..3M */
+#define MTD1_ENV_START_BLK	(hw_is_fxm6000() ? 12U : 20U)	/* FXM6000: 0x180000, ZTE: 0x280000 */
+#define MTD1_ENV_NR_BLKS	4U	/* FXM6000: 512 KiB env (4 blocks), ZTE: 1 block + 3 spares */
+#define MTD1_ENV_SIZE		(hw_is_fxm6000() ? 0x80000U : NAND_BLOCK_SIZE)
 
-#define MTD3_PTAG_START_BLK	40U	/* 0x00500000 */
-#define MTD3_PTAG_NR_BLKS	16U	/* 0x00200000 */
+#define MTD3_PTAG_START_BLK	(hw_is_fxm6000() ? 576U : 40U)	/* FXM6000: 0x04800000, ZTE: 0x00500000 */
+#define MTD3_PTAG_NR_BLKS	(hw_is_fxm6000() ? 32U : 16U)	/* FXM6000: 4 MiB, ZTE: 2 MiB */
 
-#define MTD6_MW_START_BLK	136U	/* 0x01100000 */
-#define MTD6_MW_NR_BLKS		48U	/* 0x00600000 = 6 MiB */
+#define MTD6_MW_START_BLK	(hw_is_fxm6000() ? 1968U : 136U)	/* FXM6000 tail: 0x0f600000, ZTE middle: 0x01100000 */
+#define MTD6_MW_NR_BLKS		(hw_is_fxm6000() ? 16U : 48U)	/* FXM6000: 2 MiB, ZTE: 6 MiB */
 
-#define KERNEL1_START_BLK	184U	/* 0x01700000 */
-#define FIRST_RESTORABLE_MTD_IDX 7U	/* kernel2..plugin_data in g_mtd_table_g7615av5 */
+#define FXM6000_KERNEL0_START_BLK 16U	/* 0x00200000 */
+#define KERNEL1_START_BLK	(hw_is_fxm6000() ? 272U : 184U)	/* FXM6000: 0x02200000, ZTE: 0x01700000 */
+#define FIRST_RESTORABLE_MTD_IDX (hw_is_fxm6000() ? 9U : 7U)
 
-#define MTD8_K2_START_BLK	568U	/* 0x04700000 */
+#define MTD8_K2_START_BLK	(hw_is_fxm6000() ? 736U : 568U)	/* FXM6000: 0x05c00000, ZTE: 0x04700000 */
 #define MTD8_K2_NR_BLKS		384U	/* 0x03000000 = 48 MiB */
 
-#define UBI_PART_START_BLK	568U	/* 0x04700000 */
-#define UBI_PART_NR_BLKS	1480U	/* 0x0b900000 = 185 MiB (blocks 568..2047) */
-#define UBI_PART_MAX_BLKS	UBI_PART_NR_BLKS
+#define UBI_PART_START_BLK	(hw_is_fxm6000() ? 736U : 568U)	/* FXM6000: 0x05c00000, ZTE: 0x04700000 */
+#define UBI_PART_NR_BLKS	(hw_is_fxm6000() ? 1227U : 1480U) /* FXM6000: 153.375 MiB, ZTE: 185 MiB */
+#define UBI_PART_MAX_BLKS	1480U
 #elif defined(SOC_ZX279132)
 #define BOOTWEB_IH_NAME		"G7615 BootWeb"
 #define BOOTWEB_IH_NAME_LEN	13U
@@ -196,6 +230,8 @@
 #define ZXBW_BOARD_G7611V2	0x60U
 #define ZXBW_BOARD_G7615_CT	0x70U
 #define ZXBW_BOARD_G7715V5	0x80U
+#define ZXBW_BOARD_G7716V6	0x90U
+#define ZXBW_BOARD_FXM6000	0xa0U
 
 struct zxbw_state {
 	uint32_t magic;
@@ -221,6 +257,7 @@ void dcache_clean_inval_range(void *addr, size_t len);
 void icache_inval_all(void);
 uint64_t read_cntfrq(void);
 uint64_t read_cntpct(void);
+uintptr_t get_uboot_sp(void);
 
 /* MMIO helpers */
 static inline uint32_t mmio_r32(uintptr_t addr)
@@ -303,6 +340,7 @@ int gpio_get(uint32_t pin);
 int recovery_button_pressed(void);
 void gpio_set_output(uint32_t pin, int high);
 void led_set(uint32_t pin, int on);
+void soc_prepare_linux_boot(void);
 void soc_reset(void);
 
 /* CRC32 & SHA1 (hw.c) */
@@ -323,7 +361,9 @@ int hw_is_f7610m0(void);
 int hw_is_hx5_fm1pro(void);
 int hw_is_g7611v2(void);
 int hw_is_g7715v5(void);
+int hw_is_g7716v6(void);
 int hw_is_g7615_ct(void);
+int hw_is_fxm6000(void);
 const char *hw_get_model_name(void);
 
 /* UBI & Flash manager (ubi_flash.c) */

@@ -134,3 +134,9 @@ read_cntpct:
 	isb
 	mrs	x0, cntpct_el0
 	ret
+
+	.global get_uboot_sp
+get_uboot_sp:
+	adr	x0, _uboot_ctx
+	ldr	x0, [x0, #104]
+	ret

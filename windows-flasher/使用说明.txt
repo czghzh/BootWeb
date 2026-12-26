@@ -3,7 +3,7 @@
 ====================================================================
 
 一、特点说明
-- 支持自动识别机型：ZX279131（F7610 / F7610U / F4610U / F7610M0）、ZX279132（G7615 移动版 / G7615 电信版 / HX5-FM1Pro）与 ZX279133（G7615AV5 / G7611V2 / G7715V5）。
+- 支持自动识别机型：ZX279131（F7610 / F7610U / F4610U / F7610M0）、ZX279132（G7615 移动版 / G7615 电信版 / HX5-FM1Pro）与 ZX279133（G7615AV5 / G7611V2 / G7715V5 / G7716V6 / CMCC FXM6000）。
 - 本工具仅免拆刷入网页版 U-Boot（BootWeb，存储于空闲分区 mtd6），体积小巧，不直接刷写系统固件。
 - 保留原厂 bootrom / kernel1 与 U-Boot 主体代码（已配置保护标志），零变砖风险。
 - 刷入 BootWeb 后会自动重启并进入 http://192.168.1.1/ 网页恢复台，由您自行选择固件上传刷入（支持 OpenWrt *-factory-ubi.bin 与 *-sysupgrade.bin）。
@@ -24,7 +24,7 @@
 2. 【首次刷机必做】在「刷入 OpenWrt」区域点击「重建 UBI」按钮并确认（约 5~10 秒完成；后续升级固件无需重复重建）。
 3. 选择 OpenWrt 固件文件（支持 *-squashfs-factory-ubi.bin 或 *-squashfs-sysupgrade.bin），点击「上传并刷入固件」。
 4. 等待进度条写完（约 15~30 秒），点击「立即重启设备」，等待约 55~65 秒即可进入 OpenWrt 系统（http://192.168.1.1/）。
-5. 【升级 BootWeb 恢复台】日后如有新版 bootweb.uImage（G7615 移动版 / 电信版 / HX5-FM1Pro 机型为 bootweb-g7615.uImage，G7615AV5 / G7611V2 / G7715V5 机型为 bootweb-133.uImage）发布，可直接在 BootWeb 网页「更新 BootWeb」区域上传并更新，重启即可生效。
+5. 【升级 BootWeb 恢复台】日后如有新版 bootweb.uImage（G7615 移动版 / 电信版 / HX5-FM1Pro 机型为 bootweb-g7615.uImage，G7615AV5 / G7611V2 / G7715V5 / G7716V6 / CMCC FXM6000 机型为 bootweb-133.uImage）发布，可直接在 BootWeb 网页「更新 BootWeb」区域上传并更新，重启即可生效。
 
 四、日常进入 BootWeb 恢复台（物理按键与命令）
 - 随时再次进入 BootWeb 恢复台（http://192.168.1.1/，约 20~25 秒就绪）：

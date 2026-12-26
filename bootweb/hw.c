@@ -321,6 +321,58 @@ void gpio_init(void)
 
 #if defined(SOC_ZX279133)
 	mmio_w32(TOPCRM_BASE + 0x38U, mmio_r32(TOPCRM_BASE + 0x38U) | (3U << 15));
+	if (hw_is_fxm6000()) {
+		static const uint32_t pinmux1_fxm6000[6] = {
+			0x2e000003U, 0x012db018U, 0x00fdd7e0U,
+			0x55000000U, 0x00000fa5U, 0x000000fbU,
+		};
+		static const uint32_t leds_off_fxm6000[] = {
+			GPIO_FXM6000_LED_WPS, GPIO_FXM6000_LED_PHONE,
+			GPIO_FXM6000_LED_OLT, GPIO_FXM6000_LED_WAN,
+			GPIO_FXM6000_LED_LOS, GPIO_FXM6000_LED_USB,
+			GPIO_FXM6000_LED_PON, GPIO_FXM6000_LED_WLAN,
+		};
+		static const uint32_t btns_fxm6000[3] = {
+			GPIO_FXM6000_BTN_RESET, GPIO_FXM6000_BTN_WPS,
+			GPIO_FXM6000_BTN_LED,
+		};
+		for (i = 0; i < 6U; i++)
+			mmio_w32(PINMUX1_BASE + (i * 4U), pinmux1_fxm6000[i]);
+		gpio_set_output(GPIO_FXM6000_CHIP201_RST, 1);
+		for (i = 0; i < sizeof(leds_off_fxm6000) / sizeof(leds_off_fxm6000[0]); i++)
+			gpio_set_output(leds_off_fxm6000[i], 1);
+		gpio_set_output(GPIO_FXM6000_LED_POWER, 0);
+		for (i = 0; i < sizeof(btns_fxm6000) / sizeof(btns_fxm6000[0]); i++)
+			gpio_set_dir_in(btns_fxm6000[i]);
+		return;
+	}
+	if (hw_is_g7716v6()) {
+		static const uint32_t pinmux1_g7716v6[6] = {
+			0x2000c8e3U, 0x012db018U, 0x00fdd7e0U,
+			0x5569b6dbU, 0x00000f05U, 0x000000fbU,
+		};
+		static const uint32_t leds_off_g7716v6[] = {
+			GPIO_G7716V6_LED_FAULT, GPIO_G7716V6_LED_LOS,
+			GPIO_G7716V6_LED_PON, GPIO_G7716V6_LED_WAN,
+			GPIO_G7716V6_LED_WLAN, GPIO_G7716V6_LED_PHONE,
+			GPIO_G7716V6_LED_NAS, GPIO_G7716V6_LED_USB,
+			GPIO_G7716V6_LED_WPS, GPIO_G7716V6_LED_OLT,
+		};
+		static const uint32_t btns_g7716v6[3] = {
+			GPIO_G7716V6_BTN_RESET, GPIO_G7716V6_BTN_LED,
+			GPIO_G7716V6_BTN_WPS,
+		};
+		for (i = 0; i < 6U; i++)
+			mmio_w32(PINMUX1_BASE + (i * 4U), pinmux1_g7716v6[i]);
+		gpio_set_output(GPIO_PHY_RST, 1);
+		gpio_set_output(GPIO_CHIP201_RST, 1);
+		for (i = 0; i < sizeof(leds_off_g7716v6) / sizeof(leds_off_g7716v6[0]); i++)
+			gpio_set_output(leds_off_g7716v6[i], 1);
+		gpio_set_output(GPIO_G7716V6_LED_POWER, 0);
+		for (i = 0; i < sizeof(btns_g7716v6) / sizeof(btns_g7716v6[0]); i++)
+			gpio_set_dir_in(btns_g7716v6[i]);
+		return;
+	}
 	if (hw_is_g7611v2()) {
 		static const uint32_t pinmux1_g7611v2[6] = {
 			0x3e00c8e3U, 0x012db018U, 0x00fdd7efU,
@@ -399,6 +451,24 @@ int gpio_get(uint32_t pin)
 int recovery_button_pressed(void)
 {
 #if defined(SOC_ZX279133)
+	if (hw_is_fxm6000()) {
+		if (gpio_get(GPIO_FXM6000_BTN_RESET) == 0)
+			return (int)GPIO_FXM6000_BTN_RESET;
+		if (gpio_get(GPIO_FXM6000_BTN_LED) == 0)
+			return (int)GPIO_FXM6000_BTN_LED;
+		if (gpio_get(GPIO_FXM6000_BTN_WPS) == 0)
+			return (int)GPIO_FXM6000_BTN_WPS;
+		return -1;
+	}
+	if (hw_is_g7716v6()) {
+		if (gpio_get(GPIO_G7716V6_BTN_RESET) == 0)
+			return (int)GPIO_G7716V6_BTN_RESET;
+		if (gpio_get(GPIO_G7716V6_BTN_LED) == 0)
+			return (int)GPIO_G7716V6_BTN_LED;
+		if (gpio_get(GPIO_G7716V6_BTN_WPS) == 0)
+			return (int)GPIO_G7716V6_BTN_WPS;
+		return -1;
+	}
 	if (hw_is_g7611v2()) {
 		if (gpio_get(GPIO_G7611V2_BTN_RESET) == 0)
 			return (int)GPIO_G7611V2_BTN_RESET;
@@ -432,6 +502,51 @@ void gpio_set_output(uint32_t pin, int high)
 void led_set(uint32_t pin, int on)
 {
 #ifdef SOC_ZX279133
+	if (hw_is_fxm6000()) {
+		uint32_t mapped = pin;
+		if (pin == GPIO_LED_FAULT || pin == GPIO_LED_LOS)
+			mapped = GPIO_FXM6000_LED_LOS;
+		else if (pin == GPIO_LED_POWER)
+			mapped = GPIO_FXM6000_LED_POWER;
+		else if (pin == GPIO_LED_PON)
+			mapped = GPIO_FXM6000_LED_PON;
+		else if (pin == GPIO_LED_WAN)
+			mapped = GPIO_FXM6000_LED_WAN;
+		else if (pin == GPIO_LED_WLAN)
+			mapped = GPIO_FXM6000_LED_WLAN;
+		else if (pin & 0x100U)
+			return;
+		gpio_set_output(mapped, on ? 0 : 1);
+		return;
+	}
+	if (hw_is_g7716v6()) {
+		uint32_t mapped = pin;
+		if (pin == GPIO_LED_FAULT) {
+			gpio_set_output(GPIO_G7716V6_LED_FAULT, on ? 0 : 1);
+			if (on)
+				gpio_set_output(GPIO_G7716V6_LED_POWER, 1);
+			gpio_set_output(GPIO_G7716V6_LED_LOS, on ? 0 : 1);
+			return;
+		}
+		if (pin == GPIO_LED_POWER) {
+			if (on)
+				gpio_set_output(GPIO_G7716V6_LED_FAULT, 1);
+			gpio_set_output(GPIO_G7716V6_LED_POWER, on ? 0 : 1);
+			return;
+		}
+		if (pin == GPIO_LED_LOS)
+			mapped = GPIO_G7716V6_LED_LOS;
+		else if (pin == GPIO_LED_PON)
+			mapped = GPIO_G7716V6_LED_PON;
+		else if (pin == GPIO_LED_WAN)
+			mapped = GPIO_G7716V6_LED_WAN;
+		else if (pin == GPIO_LED_WLAN)
+			mapped = GPIO_G7716V6_LED_WLAN;
+		else if (pin & 0x100U)
+			return;
+		gpio_set_output(mapped, on ? 0 : 1);
+		return;
+	}
 	if (hw_is_g7611v2()) {
 		uint32_t mapped = pin;
 		if (pin == GPIO_LED_FAULT || pin == GPIO_LED_LOS)
@@ -474,6 +589,23 @@ void led_set(uint32_t pin, int on)
 #endif
 	/* LEDs are active-low */
 	gpio_set_output(pin, on ? 0 : 1);
+}
+
+void soc_prepare_linux_boot(void)
+{
+#ifdef SOC_ZX279133
+	uint64_t el = 0;
+
+	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
+	el = (el >> 2) & 3ULL;
+	if (el == 3ULL) {
+		/* Mirror vendor U-Boot do_zxboot() EL3 USB AXI setup (non-coherent) */
+		mmio_w32(SYSCTRL_BASE + 0x78U, 0x00200020U);
+		mmio_w32(SYSCTRL_BASE + 0x7cU, 0x00200020U);
+		mmio_w32(0x1500001cUL, 0x00020002U);
+		mmio_w32(0x15000020UL, 0x00020002U);
+	}
+#endif
 }
 
 void soc_reset(void)
@@ -755,7 +887,8 @@ static int is_writable_block(uint32_t block)
 	if (block >= UBI_PART_START_BLK && block < UBI_PART_START_BLK + UBI_PART_NR_BLKS)
 		return 1;
 	if (g_allow_mtd_restore_write &&
-	    block >= (hw_is_f7610m0() ? 332U : UBI_PART_START_BLK))
+	    block >= (hw_is_f7610m0() ? 332U : UBI_PART_START_BLK) &&
+	    block < (hw_is_fxm6000() ? (UBI_PART_START_BLK + UBI_PART_NR_BLKS) : NAND_TOTAL_BLOCKS))
 		return 1;
 	return 0;
 }
@@ -968,6 +1101,37 @@ static const struct mtd_info_entry g_mtd_table_g7615av5[11] = {
 	{ "plugin_data",    0xcf00000U, 0x3100000U },
 };
 
+static const struct mtd_info_entry g_mtd_table_g7716v6[11] = {
+	{ "u-boot",         0x0000000U, 0x0300000U },
+	{ "others",         0x0300000U, 0x0200000U },
+	{ "parameter_tags", 0x0500000U, 0x0200000U },
+	{ "wlan",           0x0700000U, 0x0200000U },
+	{ "usercfg",        0x0900000U, 0x0800000U },
+	{ "middle",         0x1100000U, 0x0600000U },
+	{ "kernel1",        0x1700000U, 0x3000000U },
+	{ "kernel2",        0x4700000U, 0x3000000U },
+	{ "osgi1",          0x7700000U, 0x2400000U },
+	{ "osgi2",          0x9b00000U, 0x2400000U },
+	{ "plugin_data",    0xbf00000U, 0x4100000U },
+};
+
+static const struct mtd_info_entry g_mtd_table_fxm6000[14] = {
+	{ "boot",           0x0000000U, 0x0200000U },
+	{ "others",         0x4200000U, 0x0600000U },
+	{ "parameter_tags", 0x4800000U, 0x0400000U },
+	{ "usercfg",        0x4c00000U, 0x0800000U },
+	{ "middleware",     0x5400000U, 0x0400000U },
+	{ "wlan",           0x5800000U, 0x0400000U },
+	{ "GN25L95_datas",  0xf560000U, 0x00a0000U },
+	{ "kernel0",        0x0200000U, 0x2000000U },
+	{ "kernel1",        0x2200000U, 0x2000000U },
+	{ "phoneapp0",      0x5c00000U, 0x0200000U },
+	{ "osgi0",          0x6000000U, 0x2d00000U },
+	{ "plugin_data",    0xba00000U, 0x3b60000U },
+	{ "osgi1",          0x8d00000U, 0x2d00000U },
+	{ "phoneapp1",      0x5e00000U, 0x0200000U },
+};
+
 int hw_is_f7610m0(void)
 {
 	return 0;
@@ -983,6 +1147,67 @@ int hw_is_g7615_ct(void)
 	return 0;
 }
 
+/* Must NOT call zxbw_load_state() (find_state_block() depends on hw_is_fxm6000()) */
+int hw_is_fxm6000(void)
+{
+	static int s_is_fxm6000 = -1;
+	static uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t blk;
+
+	if (s_is_fxm6000 >= 0)
+		return s_is_fxm6000;
+
+	/* 1. Persisted board flag in FXM6000 BootWeb tail state blocks (1983..1976) */
+	for (blk = 1983U; blk >= 1976U; blk--) {
+		if (nand_block_is_bad(blk))
+			continue;
+		if (nand_read_page(blk, 0, pg) == 0) {
+			const struct zxbw_state *disk = (const struct zxbw_state *)pg;
+			if (disk->magic == ZXBW_STATE_MAGIC &&
+			    disk->version == ZXBW_STATE_VERSION &&
+			    crc32_ieee(disk, offsetof(struct zxbw_state, crc32)) == disk->crc32) {
+				uint8_t bf = disk->reserved0 & ZXBW_BOARD_MASK;
+				if (bf == ZXBW_BOARD_FXM6000) {
+					s_is_fxm6000 = 1;
+					return s_is_fxm6000;
+				}
+				if (bf != 0U) {
+					s_is_fxm6000 = 0;
+					return s_is_fxm6000;
+				}
+			}
+		}
+		break;
+	}
+
+	/* 2. Soft VID signature in FXM6000 others partition (0x04600000 = block 560) */
+	if (!nand_block_is_bad(560U) && nand_read_page(560U, 0, pg) == 0 &&
+	    bw_memcmp(pg, "ZXICVID\0", 8) == 0 &&
+	    le32_r(pg + 8) == 0x01080281U) {
+		s_is_fxm6000 = 1;
+		return s_is_fxm6000;
+	}
+
+	/* 3. Fallback: OEM kernel1 header magic + FXM6000 string if present */
+	for (blk = 272U; blk < 280U; blk++) {
+		if (nand_block_is_bad(blk))
+			continue;
+		if (nand_read_page(blk, 0, pg) == 0 &&
+		    le32_r(pg + 0) == 0x99999999U &&
+		    le32_r(pg + 4) == 0x44444444U &&
+		    le32_r(pg + 8) == 0x55555555U &&
+		    le32_r(pg + 12) == 0xaaaaaaaaU &&
+		    buf_contains_str(pg, NAND_PAGE_SIZE, "FXM6000")) {
+			s_is_fxm6000 = 1;
+			return s_is_fxm6000;
+		}
+		break;
+	}
+
+	s_is_fxm6000 = 0;
+	return s_is_fxm6000;
+}
+
 int hw_is_g7611v2(void)
 {
 	static int s_is_g7611v2 = -1;
@@ -990,6 +1215,8 @@ int hw_is_g7611v2(void)
 	struct zxbw_state st;
 	uint32_t blk, p;
 
+	if (hw_is_fxm6000())
+		return 0;
 	if (s_is_g7611v2 >= 0)
 		return s_is_g7611v2;
 
@@ -1000,7 +1227,7 @@ int hw_is_g7611v2(void)
 			s_is_g7611v2 = 1;
 			return s_is_g7611v2;
 		}
-		if (bf == ZXBW_BOARD_G7615AV5) {
+		if (bf == ZXBW_BOARD_G7615AV5 || bf == ZXBW_BOARD_G7716V6) {
 			s_is_g7611v2 = 0;
 			return s_is_g7611v2;
 		}
@@ -1058,6 +1285,8 @@ int hw_is_g7715v5(void)
 	struct zxbw_state st;
 	uint32_t blk;
 
+	if (hw_is_fxm6000())
+		return 0;
 	if (s_is_g7715v5 >= 0)
 		return s_is_g7715v5;
 
@@ -1068,7 +1297,8 @@ int hw_is_g7715v5(void)
 			s_is_g7715v5 = 1;
 			return s_is_g7715v5;
 		}
-		if (bf == ZXBW_BOARD_G7615AV5 || bf == ZXBW_BOARD_G7611V2) {
+		if (bf == ZXBW_BOARD_G7615AV5 || bf == ZXBW_BOARD_G7611V2 ||
+		    bf == ZXBW_BOARD_G7716V6) {
 			s_is_g7715v5 = 0;
 			return s_is_g7715v5;
 		}
@@ -1095,8 +1325,82 @@ int hw_is_g7715v5(void)
 	return s_is_g7715v5;
 }
 
+int hw_is_g7716v6(void)
+{
+	static int s_is_g7716v6 = -1;
+	static uint8_t pg[NAND_PAGE_SIZE];
+	struct zxbw_state st;
+	uint32_t blk, p;
+
+	if (hw_is_fxm6000())
+		return 0;
+	if (s_is_g7716v6 >= 0)
+		return s_is_g7716v6;
+
+	/* 1. Persisted board flag in zxbw_state */
+	if (zxbw_load_state(&st) == 0) {
+		uint8_t bf = st.reserved0 & ZXBW_BOARD_MASK;
+		if (bf == ZXBW_BOARD_G7716V6) {
+			s_is_g7716v6 = 1;
+			return s_is_g7716v6;
+		}
+		if (bf == ZXBW_BOARD_G7615AV5 || bf == ZXBW_BOARD_G7611V2 ||
+		    bf == ZXBW_BOARD_G7715V5) {
+			s_is_g7716v6 = 0;
+			return s_is_g7716v6;
+		}
+	}
+
+	/* 2. Detect OEM kernel1 product string in OEM firmware header at 0x01700000+0x180 */
+	for (blk = KERNEL1_START_BLK; blk < KERNEL1_START_BLK + 8U; blk++) {
+		if (nand_block_is_bad(blk))
+			continue;
+		if (nand_read_page(blk, 0, pg) == 0 &&
+		    le32_r(pg + 0) == 0x99999999U &&
+		    le32_r(pg + 4) == 0x44444444U &&
+		    le32_r(pg + 8) == 0x55555555U &&
+		    le32_r(pg + 12) == 0xaaaaaaaaU) {
+			if (buf_contains_str(pg + 0x180U, 0x40U, "G7716")) {
+				s_is_g7716v6 = 1;
+				return s_is_g7716v6;
+			}
+			if (buf_contains_str(pg + 0x180U, 0x40U, "G7615") ||
+			    buf_contains_str(pg + 0x180U, 0x40U, "G7611") ||
+			    buf_contains_str(pg + 0x180U, 0x40U, "G7715")) {
+				s_is_g7716v6 = 0;
+				return s_is_g7716v6;
+			}
+		}
+		break;
+	}
+
+	/* 3. Fallback: scan U-Boot env for vid=3 / patch=bff70000 / 0x9b00000(osgi2) */
+	for (blk = MTD1_ENV_START_BLK; blk < MTD1_ENV_START_BLK + MTD1_ENV_NR_BLKS; blk++) {
+		if (nand_block_is_bad(blk))
+			continue;
+		for (p = 0; p < 4U; p++) {
+			if (nand_read_page(blk, p, pg) != 0)
+				break;
+			if (buf_contains_str(pg, NAND_PAGE_SIZE, "vid=3 ") ||
+			    buf_contains_str(pg, NAND_PAGE_SIZE, "patch=bff70000") ||
+			    buf_contains_str(pg, NAND_PAGE_SIZE, "0x9b00000(osgi2)")) {
+				s_is_g7716v6 = 1;
+				return s_is_g7716v6;
+			}
+		}
+		break;
+	}
+
+	s_is_g7716v6 = 0;
+	return s_is_g7716v6;
+}
+
 const char *hw_get_model_name(void)
 {
+	if (hw_is_fxm6000())
+		return "CMCC FXM6000 (256MB)";
+	if (hw_is_g7716v6())
+		return "ZXHN G7716V6 (256MB)";
 	if (hw_is_g7715v5())
 		return "ZXHN G7715V5 (256MB)";
 	return hw_is_g7611v2() ? "ZXHN G7611V2 (256MB)" : "ZXHN G7615AV5 (256MB)";
@@ -1104,8 +1408,15 @@ const char *hw_get_model_name(void)
 
 const struct mtd_info_entry *get_mtd_table(uint32_t *count)
 {
+	if (hw_is_fxm6000()) {
+		if (count)
+			*count = 14U;
+		return g_mtd_table_fxm6000;
+	}
 	if (count)
 		*count = 11U;
+	if (hw_is_g7716v6())
+		return g_mtd_table_g7716v6;
 	return g_mtd_table_g7615av5;
 }
 #elif defined(SOC_ZX279132)
@@ -1148,6 +1459,16 @@ int hw_is_g7611v2(void)
 }
 
 int hw_is_g7715v5(void)
+{
+	return 0;
+}
+
+int hw_is_g7716v6(void)
+{
+	return 0;
+}
+
+int hw_is_fxm6000(void)
 {
 	return 0;
 }
@@ -1398,7 +1719,17 @@ int hw_is_g7715v5(void)
 	return 0;
 }
 
+int hw_is_g7716v6(void)
+{
+	return 0;
+}
+
 int hw_is_g7615_ct(void)
+{
+	return 0;
+}
+
+int hw_is_fxm6000(void)
 {
 	return 0;
 }
