@@ -10,7 +10,7 @@
 
 ### 1. Windows 一键刷机工具
 
-![BootWeb Windows 一键刷机工具](docs/windows-flasher-ui.png)
+![BootWeb Windows 一键刷机工具](docs/windows-flasher-ui-20261229.png)
 
 ### 2. BootWeb 网页恢复台
 
