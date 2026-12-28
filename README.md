@@ -42,7 +42,7 @@ BootWeb/
 ├── Makefile                    # 顶层一键构建与打包入口
 ├── docs/
 │   ├── bootweb-ui.jpg          # BootWeb 网页恢复台实拍截图
-│   └── windows-flasher-ui.png  # Windows 一键刷机工具界面截图
+│   └── windows-flasher-ui-20261229.png  # Windows 一键刷机工具界面截图
 ├── bootweb/                    # AArch64 裸机恢复控制台与控制工具源码
 │   ├── start.S                 # 入口上下文保存、栈切换、BSS 清零、Cache/Timer 汇编原语
 │   ├── bootweb.ld              # 链接脚本（加载/运行基址 0x8f000000）
